@@ -153,30 +153,75 @@ describe('rich text rendering', () => {
 })
 
 describe('keepPublishedVersion', () => {
-  const run = (operation: string, args: Record<string, unknown>, versions: unknown = { drafts: true }) =>
-    (keepPublishedVersion as unknown as (a: unknown) => unknown)({ args, collection: { versions }, operation })
+  /** `latest` is the status of the newest version row; `lookups` records the findVersions calls. */
+  const run = async (
+    operation: string,
+    args: Record<string, unknown>,
+    { latest = 'published', versions = { drafts: true } }: { latest?: string; versions?: unknown } = {},
+  ) => {
+    const lookups: unknown[] = []
+    const req = {
+      payload: {
+        findVersions: async (q: unknown) => {
+          lookups.push(q)
+          return { docs: [{ version: { _status: latest } }] }
+        },
+      },
+    }
+    const out = await (keepPublishedVersion as unknown as (a: unknown) => Promise<unknown>)({
+      args,
+      collection: { slug: 'posts', versions },
+      operation,
+      req,
+    })
+    return { lookups, out }
+  }
+  const unpublish = { data: { _status: 'draft' }, id: 1, unpublishAllLocales: true }
 
-  it('clears the unpublish flag on an update, as a string from REST or a boolean', () => {
-    expect(run('update', { id: 1, unpublishAllLocales: 'true' })).toEqual({ id: 1, unpublishAllLocales: false })
-    expect(run('update', { id: 1, unpublishAllLocales: true })).toEqual({ id: 1, unpublishAllLocales: false })
+  it('clears the flag when the row Payload would overwrite is the published one (the hook takes a string or a boolean)', async () => {
+    expect((await run('update', unpublish)).out).toEqual({ ...unpublish, unpublishAllLocales: false })
+    expect((await run('update', { ...unpublish, unpublishAllLocales: 'true' })).out).toEqual({ ...unpublish, unpublishAllLocales: false })
   })
 
-  it('leaves an update without the flag, or with it false, untouched', () => {
-    const none = { id: 1 }
-    expect(run('update', none)).toBe(none)
-    const off = { id: 1, unpublishAllLocales: 'false' }
-    expect(run('update', off)).toBe(off)
+  it('looks the latest version up by parent, newest updatedAt first', async () => {
+    const { lookups } = await run('update', unpublish)
+    expect(lookups).toHaveLength(1)
+    expect(lookups[0]).toMatchObject({ collection: 'posts', limit: 1, sort: '-updatedAt', where: { parent: { equals: 1 } } })
   })
 
-  it('leaves a collection with localized status alone', () => {
-    const args = { id: 1, unpublishAllLocales: 'true' }
-    expect(run('update', args, { drafts: { localizeStatus: true } })).toBe(args)
+  it('keeps the flag when a newer draft is the latest row (that draft is what gets overwritten)', async () => {
+    const { out } = await run('update', unpublish, { latest: 'draft' })
+    expect(out).toBe(unpublish)
   })
 
-  it('passes other operations through', () => {
-    const args = { unpublishAllLocales: true }
-    expect(run('create', args)).toBe(args)
-    expect(run('read', args)).toBe(args)
-    expect(run('delete', args)).toBe(args)
+  it('only rewrites an update that submits _status draft', async () => {
+    for (const data of [{ title: 'x' }, { _status: 'published' }, undefined]) {
+      const args = { ...unpublish, data }
+      const { lookups, out } = await run('update', args)
+      expect(out).toBe(args)
+      expect(lookups).toHaveLength(0)
+    }
+  })
+
+  it('leaves an update without the flag, or with it false, untouched', async () => {
+    const none = { data: { _status: 'draft' }, id: 1 }
+    expect((await run('update', none)).out).toBe(none)
+    const off = { ...none, unpublishAllLocales: 'false' }
+    expect((await run('update', off)).out).toBe(off)
+  })
+
+  it('clears a flagged bulk update (no id to look up)', async () => {
+    const { lookups, out } = await run('update', { data: { _status: 'draft' }, unpublishAllLocales: true })
+    expect(out).toEqual({ data: { _status: 'draft' }, unpublishAllLocales: false })
+    expect(lookups).toHaveLength(0)
+  })
+
+  it('leaves a collection with localized status alone', async () => {
+    const { out } = await run('update', unpublish, { versions: { drafts: { localizeStatus: true } } })
+    expect(out).toBe(unpublish)
+  })
+
+  it('passes other operations through', async () => {
+    for (const op of ['create', 'read', 'delete']) expect((await run(op, unpublish)).out).toBe(unpublish)
   })
 })

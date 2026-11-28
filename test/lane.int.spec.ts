@@ -45,6 +45,8 @@ import makeConfig from './fixtures/config.js'
  * - src/keepPublishedVersion.ts the hook returning `args` unchanged: "an unpublish from the admin button keeps the published
  *   version, and the guard still holds" (the published row is gone: 0 rows) and the unit "clears the unpublish flag". Taking
  *   the hook out of the fixture's `beforeOperation` instead makes `wiringProblem` refuse the collection.
+ * - src/keepPublishedVersion.ts the latest-row narrowing removed (always clear the flag): "an invalid newer draft does not block
+ *   the owner taking a valid live document down" (the unpublish validates the whole draft and is refused).
  * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
  * - src/wiring.ts the `keepPublishedVersion` check: "refuses a listed collection that is not wired (no keepPublishedVersion)".
  * - src/access.ts `hideOwnerUnpublishedFromMcp` returning `allowed`: "an MCP find does not list a document the owner took down".
@@ -347,7 +349,7 @@ describe('the publish lane over MCP', () => {
       return live.id as number
     }
 
-    /** The admin's Unpublish button: `PATCH /api/<collection>/<id>?unpublishAllLocales=true`, body `{"_status":"draft"}`. */
+    /** The admin's Unpublish button: `PATCH /api/<collection>/<id>?depth=0&fallback-locale=null&unpublishAllLocales=true`, body `{"_status":"draft"}`. */
     const adminUnpublish = async (collection: string, id: number | string) => {
       const { token } = await payload.login({
         collection: 'users',
@@ -383,11 +385,25 @@ describe('the publish lane over MCP', () => {
       expect(textOf(dry.body)).toMatch(/unpublished by the owner/)
       const edit = await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'An agent edits it' })
       expect(textOf(edit.body) + (edit.body.error?.message ?? '')).toMatch(/unpublished by the owner/)
-      const list = textOf((await call(secrets.all, 'findCaseStudies', { limit: 100 })).body)
+      const control = await liveStudy()
+      const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
+      expect(failed(found.body), textOf(found.body)).toBe(false)
+      const list = textOf(found.body)
+      expect(list).toMatch(new RegExp(`"id":${control.id},`))
       expect(list).not.toMatch(new RegExp(`"id":${live.id},`))
     })
 
-    it('a draft save over a published document stays live, a never-published draft stays never, a bulk unpublish is retired', async () => {
+    it('an invalid newer draft does not block the owner taking a valid live document down', async () => {
+      const live = await liveStudy()
+      // A pending draft the admin saved without validation: its required title is cleared.
+      await payload.update({ collection: 'case-studies', data: { title: '' }, draft: true, id: live.id })
+      const res = await adminUnpublish('case-studies', live.id)
+      expect(res.status, await res.clone().text()).toBe(200)
+      expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      expect(await standingOf(payload, 'case-studies', live.id)).toBe('retired')
+    })
+
+    it('a draft save over a published document stays live, a never-published draft stays never, a bulk REST unpublish is retired', async () => {
       const live = await liveStudy()
       await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'Draft on live' })
       expect(await standingOf(payload, 'case-studies', live.id)).toBe('live')
@@ -399,7 +415,18 @@ describe('the publish lane over MCP', () => {
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
       expect((await adminUnpublish('case-studies', never.id)).status).toBe(200)
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
-      expect(await standingOf(payload, 'case-studies', await retired())).toBe('retired')
+      const bulk = await liveStudy()
+      const { token } = await payload.login({ collection: 'users', data: { email: adminEmail, password: 'correct-horse-battery-staple' } })
+      const res = await REST_PATCH(config)(
+        new Request(`${ORIGIN}/api/case-studies?where[id][in][0]=${bulk.id}`, {
+          body: JSON.stringify({ _status: 'draft' }),
+          headers: { authorization: `JWT ${token}`, 'content-type': 'application/json' },
+          method: 'PATCH',
+        }),
+        { params: Promise.resolve({ slug: ['case-studies'] }) },
+      )
+      expect(res.status, await res.clone().text()).toBe(200)
+      expect(await standingOf(payload, 'case-studies', bulk.id)).toBe('retired')
     })
 
     it('is not republished from here, even with a fresh draft on top', async () => {
