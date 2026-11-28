@@ -26,8 +26,7 @@ import makeConfig from './fixtures/config.js'
  * - src/diff.ts `contentDigest` ignoring `live`: "the digest binds the live version it was shown against".
  * - src/tool.ts `...as` -> `req` in the update (the site's draft-only hook re-drafts it): every publish case.
  * - src/pin.ts the `pin` comparison: "the update itself refuses a draft that moved after the check".
- * - src/pin.ts the MCP-update guard: "an MCP update of a document the owner took down is refused" and "the
- *   owner-unpublished guard survives a pruned version history" (the version history is pruned).
+ * - src/pin.ts the MCP-update guard: "an MCP update of a document the owner took down is refused".
  * - src/tool.ts the `standing === .retired.` refusal: "is not republished from here".
  * - src/lane.ts `'publishDraft'` out of the off-by-default names: "a key without the box ticked has no publishDraft".
  * - src/tool.ts the catch made a catch-all (`return null` for every error): "only a missing document is not found".
@@ -46,6 +45,7 @@ import makeConfig from './fixtures/config.js'
  * - src/keepPublishedVersion.ts the hook returning `args` unchanged: "an unpublish from the admin button keeps the published
  *   version, and the guard still holds" (the published row is gone: 0 rows) and the unit "clears the unpublish flag". Taking
  *   the hook out of the fixture's `beforeOperation` instead makes `wiringProblem` refuse the collection.
+ * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
  * - src/wiring.ts the `keepPublishedVersion` check: "refuses a listed collection that is not wired (no keepPublishedVersion)".
  * - src/access.ts `hideOwnerUnpublishedFromMcp` returning `allowed`: "an MCP find does not list a document the owner took down".
  */
@@ -277,7 +277,7 @@ describe('the publish lane over MCP', () => {
                 config: {
                   fields: [],
                   hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
-                  versions: { drafts: true },
+                  versions: { drafts: true, maxPerDoc: 0 },
                 },
               },
             },
@@ -423,14 +423,6 @@ describe('the publish lane over MCP', () => {
       expect((await payload.findVersions({ collection: 'case-studies', where: { parent: { equals: id } } })).totalDocs).toBe(before)
     })
 
-    it('the owner-unpublished guard survives a pruned version history (maxPerDoc: 3)', async () => {
-      const id = await retired()
-      for (let i = 0; i < 6; i += 1) await call(secrets.all, 'updateCaseStudies', { id, title: `Agent save ${i}` })
-      const { body } = await dryRun('case-studies', id)
-      expect(failed(body)).toBe(true)
-      expect(textOf(body)).toMatch(/unpublished by the owner/)
-    })
-
     it('a document that was never published, and a live one with a draft on top, are still editable over MCP', async () => {
       const created = await payload.create({
         collection: 'case-studies',
@@ -526,7 +518,9 @@ describe('the publish lane over MCP', () => {
       const fake = {
         context: { mcpAccess: { posts: { update: true } } },
         payload: {
-          collections: { posts: { config: { fields: [], hooks: { beforeChange: [publishPin] }, versions: { drafts: true } } } },
+          collections: {
+            posts: { config: { fields: [], hooks: { beforeChange: [publishPin] }, versions: { drafts: true, maxPerDoc: 0 } } },
+          },
           config: {},
         },
         user: { id: 1 },
@@ -534,6 +528,22 @@ describe('the publish lane over MCP', () => {
       await expect(makePublishDraft({ collections: ['posts'] })({ collection: 'posts', dryRun: true, id: 1 }, fake)).rejects.toThrow(
         /keepPublishedVersion/,
       )
+    })
+
+    it('refuses a listed collection with a capped version history (maxPerDoc)', async () => {
+      const config = (maxPerDoc: number) => ({
+        fields: [],
+        hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
+        versions: { drafts: true, maxPerDoc },
+      })
+      const fake = (c: unknown) =>
+        ({
+          context: { mcpAccess: { posts: { update: true } } },
+          payload: { collections: { posts: { config: c } }, config: {} },
+          user: { id: 1 },
+        }) as unknown as PayloadRequest
+      const handler = makePublishDraft({ collections: ['posts'] })
+      await expect(handler({ collection: 'posts', dryRun: true, id: 1 }, fake(config(100)))).rejects.toThrow(/maxPerDoc: 0/)
     })
 
     it('refuses a collection without drafts, and a localized one on a localized site', async () => {
@@ -547,7 +557,7 @@ describe('the publish lane over MCP', () => {
       const base = {
         fields: [],
         hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
-        versions: { drafts: true },
+        versions: { drafts: true, maxPerDoc: 0 },
       }
       await expect(handler({ collection: 'posts', dryRun: true, id: 1 }, fake({ ...base, versions: false }))).rejects.toThrow(/no drafts/)
       const nested = { ...base, fields: [{ type: 'array', fields: [{ type: 'text', name: 't', localized: true }] }] }

@@ -27,7 +27,7 @@ No code change, no deploy.
   Unpublish button would overwrite the only published row; `lane.keepPublishedVersion` (below) makes it insert a draft row instead.
 - **An MCP write never publishes.** `publishPin` refuses any MCP create or update whose data says `_status: 'published'`,
   whatever the site's draft-only hook does, so the stock update tool is not a second publish path.
-- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin` and `lane.keepPublishedVersion`, and refuses
+- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin` and `lane.keepPublishedVersion`, an unlimited history (`versions.maxPerDoc: 0`), and refuses
   a collection with localized fields on a localized site (the diff and digest would cover one locale of several).
 - **Only "not found" is "not found".** Access errors, TOTP refusals and database failures are reported as they are.
 - **An optional site gate** (a verification basis the owner must state, a required source, a freshness rule) runs on the dry
@@ -71,7 +71,7 @@ hooks: {
   beforeChange: [lane.publishPin],
   beforeOperation: [lane.keepPublishedVersion], // next to your draft-only hook
 },
-versions: { drafts: true },
+versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: pruning would drop the published row
 ```
 
 `keepPublishedVersion` clears `unpublishAllLocales` on an update. Payload's admin Unpublish button sends that flag, and with it
