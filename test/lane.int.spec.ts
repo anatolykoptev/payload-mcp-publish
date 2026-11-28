@@ -4,11 +4,11 @@ import { rmSync } from 'node:fs'
 import { REST_PATCH, REST_POST } from '@payloadcms/next/routes'
 import { getPayload, type Payload, type PayloadRequest } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { keepPublishedVersion } from '../src/keepPublishedVersion.js'
-import { standingOf } from '../src/ownerUnpublished.js'
+import { backfillEverPublished, everPublishedField, recordEverPublished } from '../src/everPublished.js'
+import { ownerUnpublishedIds, standingOf } from '../src/ownerUnpublished.js'
 import { publishPin } from '../src/pin.js'
 import { makePublishDraft } from '../src/tool.js'
-import makeConfig from './fixtures/config.js'
+import makeConfig, { tightened } from './fixtures/config.js'
 
 /**
  * The publish lane, driven through Payload's real REST handler with real API keys (`POST /api/mcp`),
@@ -42,13 +42,13 @@ import makeConfig from './fixtures/config.js'
  * - src/lane.ts `overrideAuth` stashing `getDefault()`'s value instead of what `inner` returned: (unit) "stashes what the site's override
  *   returned".
  * - src/tool.ts the gate's `check` not called (or its `data` not merged): the gate cases.
- * - src/keepPublishedVersion.ts the hook returning `args` unchanged: "an unpublish from the admin button keeps the published
- *   version, and the guard still holds" (the published row is gone: 0 rows) and the unit "clears the unpublish flag". Taking
- *   the hook out of the fixture's `beforeOperation` instead makes `wiringProblem` refuse the collection.
- * - src/keepPublishedVersion.ts the latest-row narrowing removed (always clear the flag): "an invalid newer draft does not block
- *   the owner taking a valid live document down" (the unpublish validates the whole draft and is refused).
+ * - src/everPublished.ts `recordEverPublished` returning `data` unchanged: "an unpublish from the admin button leaves no published
+ *   version row, and the document is still retired" (standing `never`), the tightened-validator, pending-draft and bulk cases, and the
+ *   unit "writes the flag".
+ * - src/ownerUnpublished.ts `standingOf` ignoring the flag (history only): the same cases.
+ * - src/wiring.ts the `recordEverPublished`, field and field-access checks: "refuses a listed collection that is not wired (no
+ *   recordEverPublished / no field / field access)".
  * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
- * - src/wiring.ts the `keepPublishedVersion` check: "refuses a listed collection that is not wired (no keepPublishedVersion)".
  * - src/access.ts `hideOwnerUnpublishedFromMcp` returning `allowed`: "an MCP find does not list a document the owner took down".
  */
 const ORIGIN = 'http://localhost:3000'
@@ -277,8 +277,8 @@ describe('the publish lane over MCP', () => {
             collections: {
               posts: {
                 config: {
-                  fields: [],
-                  hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
+                  fields: [everPublishedField()],
+                  hooks: { beforeChange: [publishPin, recordEverPublished] },
                   versions: { drafts: true, maxPerDoc: 0 },
                 },
               },
@@ -372,41 +372,116 @@ describe('the publish lane over MCP', () => {
         })
       ).totalDocs
 
-    it('an unpublish from the admin button keeps the published version, and the guard still holds', async () => {
-      const live = await liveStudy()
-      expect(await publishedRows(live.id)).toBe(1)
-      const res = await adminUnpublish('case-studies', live.id)
-      expect(res.status, await res.clone().text()).toBe(200)
-      expect((await status('case-studies', live.id, false))._status).toBe('draft')
-      expect(await publishedRows(live.id)).toBeGreaterThanOrEqual(1)
-      expect(await standingOf(payload, 'case-studies', live.id)).toBe('retired')
-      const dry = await dryRun('case-studies', live.id)
+    /** The raw main row's flag, as the guard reads it. */
+    const flagOf = async (id: number | string) =>
+      (
+        (await payload.db.findOne({ collection: 'case-studies', where: { id: { equals: id } } })) as unknown as {
+          mcpEverPublished?: boolean
+        } | null
+      )?.mcpEverPublished
+    const adminToken = async () =>
+      (await payload.login({ collection: 'users', data: { email: adminEmail, password: 'correct-horse-battery-staple' } })).token
+    const bulkUnpublish = async (id: number | string, flag: boolean) =>
+      REST_PATCH(config)(
+        new Request(`${ORIGIN}/api/case-studies?where[id][in][0]=${id}${flag ? '&unpublishAllLocales=true' : ''}`, {
+          body: JSON.stringify({ _status: 'draft' }),
+          headers: { authorization: `JWT ${await adminToken()}`, 'content-type': 'application/json' },
+          method: 'PATCH',
+        }),
+        { params: Promise.resolve({ slug: ['case-studies'] }) },
+      )
+    /** What the guard does to a retired document: publishDraft refuses, an MCP update is refused, an MCP find hides it. */
+    const expectGuarded = async (id: number | string) => {
+      expect(await standingOf(payload, 'case-studies', id)).toBe('retired')
+      const dry = await dryRun('case-studies', id)
       expect(failed(dry.body)).toBe(true)
       expect(textOf(dry.body)).toMatch(/unpublished by the owner/)
-      const edit = await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'An agent edits it' })
+      const edit = await call(secrets.all, 'updateCaseStudies', { id, title: 'An agent edits it' })
       expect(textOf(edit.body) + (edit.body.error?.message ?? '')).toMatch(/unpublished by the owner/)
       const control = await liveStudy()
       const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
       expect(failed(found.body), textOf(found.body)).toBe(false)
       const list = textOf(found.body)
       expect(list).toMatch(new RegExp(`"id":${control.id},`))
-      expect(list).not.toMatch(new RegExp(`"id":${live.id},`))
+      expect(list).not.toMatch(new RegExp(`"id":${id},`))
+    }
+
+    it('an unpublish from the admin button leaves no published version row, and the document is still retired', async () => {
+      const live = await liveStudy()
+      expect(await publishedRows(live.id)).toBe(1)
+      const res = await adminUnpublish('case-studies', live.id)
+      expect(res.status, await res.clone().text()).toBe(200)
+      expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      // Payload rewrote the only published row in place: the history carries no evidence, the flag does.
+      expect(await publishedRows(live.id)).toBe(0)
+      expect(await flagOf(live.id)).toBe(true)
+      await expectGuarded(live.id)
     })
 
-    it('an invalid newer draft does not block the owner taking a valid live document down', async () => {
+    it('a document that fails a validator added after it went live can still be taken down from the admin', async () => {
       const live = await liveStudy()
-      // A pending draft the admin saved without validation: its required title is cleared.
+      tightened.on = true
+      try {
+        const res = await adminUnpublish('case-studies', live.id)
+        expect(res.status, await res.clone().text()).toBe(200)
+      } finally {
+        tightened.on = false
+      }
+      expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      await expectGuarded(live.id)
+    })
+
+    it('a live document with a newer pending draft, even an invalid one, is retired by the admin unpublish', async () => {
+      const live = await liveStudy()
       await payload.update({ collection: 'case-studies', data: { title: '' }, draft: true, id: live.id })
       const res = await adminUnpublish('case-studies', live.id)
       expect(res.status, await res.clone().text()).toBe(200)
       expect((await status('case-studies', live.id, false))._status).toBe('draft')
-      expect(await standingOf(payload, 'case-studies', live.id)).toBe('retired')
+      await expectGuarded(live.id)
+      const valid = await liveStudy()
+      await payload.update({ collection: 'case-studies', data: { title: 'Pending' }, draft: true, id: valid.id })
+      expect((await adminUnpublish('case-studies', valid.id)).status).toBe(200)
+      await expectGuarded(valid.id)
     })
 
-    it('a draft save over a published document stays live, a never-published draft stays never, a bulk REST unpublish is retired', async () => {
+    it('a real bulk REST unpublish retires the document, with and without unpublishAllLocales', async () => {
+      for (const flag of [false, true]) {
+        const live = await liveStudy()
+        const res = await bulkUnpublish(live.id, flag)
+        expect(res.status, await res.clone().text()).toBe(200)
+        expect((await status('case-studies', live.id, false))._status).toBe('draft')
+        await expectGuarded(live.id)
+      }
+    })
+
+    it('restoring a draft version over a published document retires it', async () => {
+      const live = await liveStudy()
+      await payload.update({ collection: 'case-studies', data: { title: 'A draft' }, draft: true, id: live.id })
+      const draftVersion = (
+        await payload.findVersions({
+          collection: 'case-studies',
+          limit: 1,
+          sort: '-updatedAt',
+          where: { and: [{ parent: { equals: live.id } }, { 'version._status': { equals: 'draft' } }] },
+        })
+      ).docs[0]
+      const res = await REST_POST(config)(
+        new Request(`${ORIGIN}/api/case-studies/versions/${draftVersion?.id}`, {
+          headers: { authorization: `JWT ${await adminToken()}`, 'content-type': 'application/json' },
+          method: 'POST',
+        }),
+        { params: Promise.resolve({ slug: ['case-studies', 'versions', String(draftVersion?.id)] }) },
+      )
+      expect(res.status, await res.clone().text()).toBe(200)
+      expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      await expectGuarded(live.id)
+    })
+
+    it('a draft save over a published document stays live, a never-published draft stays never', async () => {
       const live = await liveStudy()
       await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'Draft on live' })
       expect(await standingOf(payload, 'case-studies', live.id)).toBe('live')
+      expect((await status('case-studies', live.id, false))._status).toBe('published')
       const never = await payload.create({
         collection: 'case-studies',
         data: { slug: uniq('never'), title: 'Never' } as never,
@@ -415,18 +490,59 @@ describe('the publish lane over MCP', () => {
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
       expect((await adminUnpublish('case-studies', never.id)).status).toBe(200)
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
-      const bulk = await liveStudy()
-      const { token } = await payload.login({ collection: 'users', data: { email: adminEmail, password: 'correct-horse-battery-staple' } })
-      const res = await REST_PATCH(config)(
-        new Request(`${ORIGIN}/api/case-studies?where[id][in][0]=${bulk.id}`, {
-          body: JSON.stringify({ _status: 'draft' }),
-          headers: { authorization: `JWT ${token}`, 'content-type': 'application/json' },
-          method: 'PATCH',
-        }),
-        { params: Promise.resolve({ slug: ['case-studies'] }) },
-      )
-      expect(res.status, await res.clone().text()).toBe(200)
-      expect(await standingOf(payload, 'case-studies', bulk.id)).toBe('retired')
+    })
+
+    it('the flag cannot be set from outside: a send of true on a never-published document or false on a retired one is overwritten', async () => {
+      const never = await payload.create({
+        collection: 'case-studies',
+        data: { mcpEverPublished: true, slug: uniq('never'), title: 'Never' } as never,
+        draft: true,
+      })
+      expect(await flagOf(never.id)).toBe(false)
+      await call(secrets.all, 'updateCaseStudies', { id: never.id, mcpEverPublished: true, title: 'MCP sends true' })
+      await payload.update({
+        collection: 'case-studies',
+        data: { mcpEverPublished: true, title: 'Sends true' } as never,
+        draft: true,
+        id: never.id,
+      })
+      expect(await flagOf(never.id)).toBe(false)
+      expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
+      const id = await retired()
+      await payload.update({
+        collection: 'case-studies',
+        data: { _status: 'draft', mcpEverPublished: false, title: 'Sends false' } as never,
+        draft: false,
+        id,
+      })
+      expect(await flagOf(id)).toBe(true)
+      await call(secrets.all, 'updateCaseStudies', { id, mcpEverPublished: false, title: 'MCP sends false' })
+      expect(await flagOf(id)).toBe(true)
+    })
+
+    it('backfillEverPublished flags published rows and documents with a published version, and is idempotent', async () => {
+      const setFlag = (id: number | string, value: boolean) =>
+        payload.db.updateOne({ collection: 'case-studies', data: { mcpEverPublished: value }, id })
+      // Pre-flag states: a published main row, a draft main row with a published version row, and a never-published draft.
+      const published = await liveStudy()
+      await setFlag(published.id, false)
+      const taken = await retired()
+      await setFlag(taken, false)
+      const never = await payload.create({
+        collection: 'case-studies',
+        data: { slug: uniq('never'), title: 'Never' } as never,
+        draft: true,
+      })
+      // Until the backfill the guard falls back to the history, and the list finds the same document.
+      expect(await standingOf(payload, 'case-studies', taken)).toBe('retired')
+      expect(await ownerUnpublishedIds(payload, 'case-studies')).toContain(taken)
+      for (let run = 0; run < 2; run += 1) {
+        await backfillEverPublished(payload, 'case-studies')
+        expect(await flagOf(published.id)).toBe(true)
+        expect(await flagOf(taken)).toBe(true)
+        expect(await flagOf(never.id)).toBe(false)
+      }
+      expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
     })
 
     it('is not republished from here, even with a fresh draft on top', async () => {
@@ -541,26 +657,32 @@ describe('the publish lane over MCP', () => {
       expect(textOf(body)).toMatch(/not wired/)
     })
 
-    it('refuses a listed collection that is not wired (no keepPublishedVersion)', async () => {
-      const fake = {
-        context: { mcpAccess: { posts: { update: true } } },
-        payload: {
-          collections: {
-            posts: { config: { fields: [], hooks: { beforeChange: [publishPin] }, versions: { drafts: true, maxPerDoc: 0 } } },
-          },
-          config: {},
-        },
-        user: { id: 1 },
-      } as unknown as PayloadRequest
-      await expect(makePublishDraft({ collections: ['posts'] })({ collection: 'posts', dryRun: true, id: 1 }, fake)).rejects.toThrow(
-        /keepPublishedVersion/,
+    it('refuses a listed collection that is not wired: no recordEverPublished, no field, a field with access', async () => {
+      const fake = (config: unknown) =>
+        ({
+          context: { mcpAccess: { posts: { update: true } } },
+          payload: { collections: { posts: { config } }, config: {} },
+          user: { id: 1 },
+        }) as unknown as PayloadRequest
+      const ok = {
+        fields: [everPublishedField()],
+        hooks: { beforeChange: [publishPin, recordEverPublished] },
+        versions: { drafts: true, maxPerDoc: 0 },
+      }
+      const handler = makePublishDraft({ collections: ['posts'] })
+      const dry = (c: unknown) => handler({ collection: 'posts', dryRun: true, id: 1 }, fake(c))
+      await expect(dry({ ...ok, hooks: { beforeChange: [publishPin] } })).rejects.toThrow(/recordEverPublished/)
+      await expect(dry({ ...ok, fields: [] })).rejects.toThrow(/everPublishedField/)
+      await expect(dry({ ...ok, fields: [{ ...everPublishedField(), type: 'text' }] })).rejects.toThrow(/everPublishedField/)
+      await expect(dry({ ...ok, fields: [{ ...everPublishedField(), access: { update: () => false } }] })).rejects.toThrow(
+        /field-level access/,
       )
     })
 
     it('refuses a listed collection with a capped version history (maxPerDoc)', async () => {
       const config = (maxPerDoc: number) => ({
-        fields: [],
-        hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
+        fields: [everPublishedField()],
+        hooks: { beforeChange: [publishPin, recordEverPublished] },
         versions: { drafts: true, maxPerDoc },
       })
       const fake = (c: unknown) =>
@@ -582,12 +704,12 @@ describe('the publish lane over MCP', () => {
         }) as unknown as PayloadRequest
       const handler = makePublishDraft({ collections: ['posts'] })
       const base = {
-        fields: [],
-        hooks: { beforeChange: [publishPin], beforeOperation: [keepPublishedVersion] },
+        fields: [everPublishedField()],
+        hooks: { beforeChange: [publishPin, recordEverPublished] },
         versions: { drafts: true, maxPerDoc: 0 },
       }
       await expect(handler({ collection: 'posts', dryRun: true, id: 1 }, fake({ ...base, versions: false }))).rejects.toThrow(/no drafts/)
-      const nested = { ...base, fields: [{ type: 'array', fields: [{ type: 'text', name: 't', localized: true }] }] }
+      const nested = { ...base, fields: [everPublishedField(), { type: 'array', fields: [{ type: 'text', name: 't', localized: true }] }] }
       await expect(
         handler({ collection: 'posts', dryRun: true, id: 1 }, fake(nested, { localization: { locales: ['en', 'de'] } })),
       ).rejects.toThrow(/localized fields/)

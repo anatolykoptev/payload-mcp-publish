@@ -1,7 +1,7 @@
 import type { CollectionConfig, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { diffSummary, keepPublishedVersion, lexicalText, mcpPublishLane } from '../src/index.js'
+import { diffSummary, everPublishedField, lexicalText, mcpPublishLane, recordEverPublished } from '../src/index.js'
 import { offByDefault } from '../src/lane.js'
 
 /**
@@ -152,78 +152,75 @@ describe('rich text rendering', () => {
   })
 })
 
-describe('keepPublishedVersion', () => {
-  /** `latest` is the status of the newest version row; `lookups` records the adapter's findVersions calls. */
+describe('recordEverPublished', () => {
+  /** `row` is what the raw main-row read returns; `lookups` records the adapter's findOne calls. */
   const run = async (
     operation: string,
-    args: Record<string, unknown>,
-    { latest = 'published', versions = { drafts: true } }: { latest?: string; versions?: unknown } = {},
+    data: Record<string, unknown>,
+    row: Record<string, unknown> | null = null,
+    originalDoc: unknown = { id: 5 },
   ) => {
-    const lookups: unknown[] = []
+    const lookups: Record<string, unknown>[] = []
     const req = {
       payload: {
         db: {
-          findVersions: async (q: unknown) => {
+          findOne: async (q: Record<string, unknown>) => {
             lookups.push(q)
-            return { docs: [{ version: { _status: latest } }] }
+            return row
           },
         },
       },
     }
-    const out = await (keepPublishedVersion as unknown as (a: unknown) => Promise<unknown>)({
-      args,
-      collection: { slug: 'posts', versions },
+    const out = await (recordEverPublished as unknown as (a: unknown) => Promise<Record<string, unknown>>)({
+      collection: { slug: 'posts' },
+      data,
       operation,
+      originalDoc,
       req,
     })
     return { lookups, out }
   }
-  const unpublish = { data: { _status: 'draft' }, id: 1, unpublishAllLocales: true }
 
-  it('clears the flag when the row Payload would overwrite is the published one (the hook takes a string or a boolean)', async () => {
-    expect((await run('update', unpublish)).out).toEqual({ ...unpublish, unpublishAllLocales: false })
-    expect((await run('update', { ...unpublish, unpublishAllLocales: 'true' })).out).toEqual({ ...unpublish, unpublishAllLocales: false })
+  it('writes the flag from the raw main row before the write, whatever was sent', async () => {
+    expect((await run('update', { mcpEverPublished: false }, { _status: 'published' })).out.mcpEverPublished).toBe(true)
+    expect((await run('update', {}, { _status: 'draft', mcpEverPublished: true })).out.mcpEverPublished).toBe(true)
+    expect((await run('update', { mcpEverPublished: true }, { _status: 'draft', mcpEverPublished: false })).out.mcpEverPublished).toBe(
+      false,
+    )
+    expect((await run('update', { mcpEverPublished: true }, { _status: 'draft' })).out.mcpEverPublished).toBe(false)
+    expect((await run('update', { mcpEverPublished: true }, null)).out.mcpEverPublished).toBe(false)
   })
 
-  it('looks the latest version up by parent, newest updatedAt first', async () => {
-    const { lookups } = await run('update', unpublish)
+  it('ignores data._status and originalDoc._status: only the main row counts', async () => {
+    const { out } = await run('update', { _status: 'published' }, { _status: 'draft' }, { _status: 'published', id: 5 })
+    expect(out.mcpEverPublished).toBe(false)
+  })
+
+  it('reads the main row raw by id, selecting status and flag only', async () => {
+    const { lookups } = await run('update', {}, { _status: 'published' })
     expect(lookups).toHaveLength(1)
-    expect(lookups[0]).toMatchObject({ collection: 'posts', limit: 1, sort: '-updatedAt', where: { parent: { equals: 1 } } })
+    expect(lookups[0]).toMatchObject({
+      collection: 'posts',
+      select: { _status: true, mcpEverPublished: true },
+      where: { id: { equals: 5 } },
+    })
   })
 
-  it('keeps the flag when a newer draft is the latest row (that draft is what gets overwritten)', async () => {
-    const { out } = await run('update', unpublish, { latest: 'draft' })
-    expect(out).toBe(unpublish)
-  })
-
-  it('only rewrites an update that submits _status draft', async () => {
-    for (const data of [{ title: 'x' }, { _status: 'published' }, undefined]) {
-      const args = { ...unpublish, data }
-      const { lookups, out } = await run('update', args)
-      expect(out).toBe(args)
-      expect(lookups).toHaveLength(0)
-    }
-  })
-
-  it('leaves an update without the flag, or with it false, untouched', async () => {
-    const none = { data: { _status: 'draft' }, id: 1 }
-    expect((await run('update', none)).out).toBe(none)
-    const off = { ...none, unpublishAllLocales: 'false' }
-    expect((await run('update', off)).out).toBe(off)
-  })
-
-  it('clears a flagged bulk update (no id to look up)', async () => {
-    const { lookups, out } = await run('update', { data: { _status: 'draft' }, unpublishAllLocales: true })
-    expect(out).toEqual({ data: { _status: 'draft' }, unpublishAllLocales: false })
+  it('writes false on create, whatever was sent, without a lookup', async () => {
+    const { lookups, out } = await run('create', { mcpEverPublished: true, title: 't' }, { _status: 'published' }, undefined)
+    expect(out).toEqual({ mcpEverPublished: false, title: 't' })
     expect(lookups).toHaveLength(0)
   })
 
-  it('leaves a collection with localized status alone', async () => {
-    const { out } = await run('update', unpublish, { versions: { drafts: { localizeStatus: true } } })
-    expect(out).toBe(unpublish)
+  it('leaves data alone for an update without a document id', async () => {
+    const data = { title: 't' }
+    expect((await run('update', data, { _status: 'published' }, {})).out).toBe(data)
   })
 
-  it('passes other operations through', async () => {
-    for (const op of ['create', 'read', 'delete']) expect((await run(op, unpublish)).out).toBe(unpublish)
+  it('the field is a hidden checkbox with no field-level access, a fresh object each call', () => {
+    const f = everPublishedField() as unknown as Record<string, unknown>
+    expect(f).toMatchObject({ admin: { hidden: true }, defaultValue: false, name: 'mcpEverPublished', type: 'checkbox' })
+    expect(f.access).toBeUndefined()
+    expect(everPublishedField()).not.toBe(everPublishedField())
   })
 })

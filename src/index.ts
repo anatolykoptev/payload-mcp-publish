@@ -1,6 +1,6 @@
 export { hideOwnerUnpublishedFromMcp } from './access.js'
 export { contentDigest, diffSummary, lexicalText } from './diff.js'
-export { keepPublishedVersion } from './keepPublishedVersion.js'
+export { backfillEverPublished, everPublishedField, recordEverPublished } from './everPublished.js'
 export { mcpPublishLane, type PublishDraftTool, type PublishLane, type PublishLaneOptions } from './lane.js'
 export { ownerUnpublishedIds, type Standing, standingOf } from './ownerUnpublished.js'
 export { publishPin } from './pin.js'

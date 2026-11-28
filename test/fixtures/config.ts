@@ -8,6 +8,9 @@ import { z } from 'zod'
 import { hideOwnerUnpublishedFromMcp, mcpPublishLane } from '../../src/index.js'
 import { draftOnly } from './draftOnly.js'
 
+/** A validator a site tightens after documents went live: when `on`, `legacy` becomes required for every save that validates it. */
+export const tightened = { on: false }
+
 const dir = path.resolve(process.cwd(), 'test/.tmp')
 mkdirSync(dir, { recursive: true })
 
@@ -59,8 +62,8 @@ export const lane = mcpPublishLane({
 })
 
 const hooks = {
-  beforeChange: [lane.publishPin],
-  beforeOperation: [draftOnly, lane.keepPublishedVersion],
+  beforeChange: [lane.publishPin, lane.recordEverPublished],
+  beforeOperation: [draftOnly],
 }
 
 const posts: CollectionConfig = {
@@ -69,6 +72,7 @@ const posts: CollectionConfig = {
   hooks,
   versions: { drafts: true, maxPerDoc: 0 },
   fields: [
+    lane.everPublishedField(),
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
     { name: 'blurb', type: 'textarea' },
@@ -92,9 +96,15 @@ const caseStudies: CollectionConfig = {
   hooks,
   versions: { drafts: true, maxPerDoc: 0 },
   fields: [
+    lane.everPublishedField(),
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
     { name: 'summary', type: 'textarea' },
+    {
+      name: 'legacy',
+      type: 'text',
+      validate: (value: unknown) => (tightened.on && !value ? 'legacy is required now.' : true),
+    },
     {
       name: 'verification',
       type: 'group',

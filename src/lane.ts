@@ -1,6 +1,6 @@
 import type { CollectionConfig, Field, PayloadRequest } from 'payload'
 import type { z } from 'zod'
-import { keepPublishedVersion } from './keepPublishedVersion.js'
+import { everPublishedField, recordEverPublished } from './everPublished.js'
 import { publishPin } from './pin.js'
 import { makePublishDraft, type PublishToolOptions, publishDraftDescription, publishDraftParameters } from './tool.js'
 
@@ -21,11 +21,10 @@ export type PublishLane = {
   tool: PublishDraftTool
   /** Add this to `hooks.beforeChange` of every listed collection. */
   publishPin: typeof publishPin
-  /**
-   * Add this to `hooks.beforeOperation` of every listed collection: an admin unpublish then keeps the published version
-   * row that the owner-unpublished guard reads. Without it the guard fails open, so the lane refuses the collection.
-   */
-  keepPublishedVersion: typeof keepPublishedVersion
+  /** Add this to `hooks.beforeChange` of every listed collection: records in the takedown's own row write that a document was published. */
+  recordEverPublished: typeof recordEverPublished
+  /** Call it in the `fields` of every listed collection: the hidden `mcpEverPublished` checkbox the hook writes. */
+  everPublishedField: typeof everPublishedField
   /**
    * `overrideAuth` for `mcpPlugin`: stashes the key's resolved permissions on `req.context.mcpAccess`,
    * where the tool reads the key's own update boxes. Pass your own `overrideAuth` as `inner` to keep it.
@@ -69,7 +68,7 @@ export function mcpPublishLane(options: PublishLaneOptions): PublishLane {
   if (taken.length) throw new Error(`mcpPublishLane: gate parameters may not reuse the tool's own names (${taken.join(', ')}).`)
   const o = { ...options, collections }
   return {
-    keepPublishedVersion,
+    everPublishedField,
     offByDefault: (collection, more = []) => offByDefault(collection, new Set(['publishDraft', ...more])),
     overrideAuth: (inner) => async (req, getDefault) => {
       // What the plugin uses is what this returns, so that is what the tool must read: a site's own override may narrow it.
@@ -79,6 +78,7 @@ export function mcpPublishLane(options: PublishLaneOptions): PublishLane {
       return resolved
     },
     publishPin,
+    recordEverPublished,
     tool: {
       description: publishDraftDescription,
       handler: makePublishDraft(o),
