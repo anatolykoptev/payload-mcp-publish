@@ -80,6 +80,12 @@ row and the guard reads it as never published. Without the flag the unpublish ad
 unpublish, and the published row stays. One trade-off: the unpublish then validates the whole document instead of only the
 submitted fields. Collections with `versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
 
+**Upgrading.** Add the hook and set `maxPerDoc: 0` (no database migration). Documents the owner took down
+*before* this release may already have lost their published row (the old unpublish overwrote it), and neither the hook nor
+unlimited retention can bring it back. Reconcile the known takedowns for each lane collection before relying on the guard
+for them: delete them, or have the owner republish and unpublish them again in the admin, or keep agents off them, because the guard reads such a
+document as never published.
+
 The lane does not make writes drafts. Keep (or add) a draft-only `beforeOperation` hook for MCP requests, as your site
 already has: it must let the lane's own publish through. That is automatic, because the lane's update runs without the MCP
 `req`. A site that also lets the stock `update` tool publish with `{ _status: 'published' }` must remove that passthrough:
