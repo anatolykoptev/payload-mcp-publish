@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.2.0...v0.3.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* add `lane.keepPublishedVersion` to `hooks.beforeOperation` of every collection listed in `mcpPublishLane`; a collection without it is refused by publishDraft.
+
+### Features
+
+* keep the published version when the owner unpublishes ([#11](https://github.com/anatolykoptev/payload-mcp-publish/issues/11)) ([33911a9](https://github.com/anatolykoptev/payload-mcp-publish/commit/33911a9d7bd7a1c26323c8190a6db3651e553736))
+
 ## [0.2.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.1.3...v0.2.0) (2026-11-26)
 
 
