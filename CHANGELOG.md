@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.3.1...v0.4.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* add `lane.everPublishedField()` to `fields` and `lane.recordEverPublished` to `hooks.beforeChange` of every collection listed in `mcpPublishLane`, generate a migration for the new column and call `backfillEverPublished(payload, collection, { req })` in it; remove `lane.keepPublishedVersion` (and the `keepPublishedVersion` export), which no longer exists. A collection without the field or hook is refused by publishDraft.
+
+### Features
+
+* replace keepPublishedVersion with a sticky ever-published flag ([#16](https://github.com/anatolykoptev/payload-mcp-publish/issues/16)) ([ca2077a](https://github.com/anatolykoptev/payload-mcp-publish/commit/ca2077a12dbb6ef6b52e1b7380ecceaa7276a6e7))
+
 ## [0.3.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.3.0...v0.3.1) (2026-11-28)
 
 
