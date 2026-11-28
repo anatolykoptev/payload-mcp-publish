@@ -74,11 +74,13 @@ hooks: {
 versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: pruning would drop the published row
 ```
 
-`keepPublishedVersion` clears `unpublishAllLocales` on an update. Payload's admin Unpublish button sends that flag, and with it
-Payload rewrites the latest version row in place, so a document published once and then unpublished loses its only published
-row and the guard reads it as never published. Without the flag the unpublish adds a draft version, like a bulk or scheduled
-unpublish, and the published row stays. One trade-off: the unpublish then validates the whole document instead of only the
-submitted fields. Collections with `versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
+`keepPublishedVersion` keeps the published version row on an admin unpublish. Payload's admin Unpublish button sends
+`unpublishAllLocales=true`, and with it Payload rewrites the latest version row in place, so a document published once and then
+unpublished loses its only published row and the guard reads it as never published. When that update is a single-document
+`_status: 'draft'` and the latest version row is published, the hook first inserts a draft copy of that row; Payload's in-place
+overwrite then lands on the copy and the published row stays. The request itself is untouched, so Payload keeps its own
+validation (a legacy document that fails a newer validator can still be taken down). Collections with
+`versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
 
 **Upgrading.** Add the hook and set `maxPerDoc: 0` (no database migration). Documents the owner took down
 _before_ this release may already have lost their published row (the old unpublish overwrote it), and neither the hook nor

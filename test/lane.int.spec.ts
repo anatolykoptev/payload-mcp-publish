@@ -8,7 +8,7 @@ import { keepPublishedVersion } from '../src/keepPublishedVersion.js'
 import { standingOf } from '../src/ownerUnpublished.js'
 import { publishPin } from '../src/pin.js'
 import { makePublishDraft } from '../src/tool.js'
-import makeConfig from './fixtures/config.js'
+import makeConfig, { tightened } from './fixtures/config.js'
 
 /**
  * The publish lane, driven through Payload's real REST handler with real API keys (`POST /api/mcp`),
@@ -42,11 +42,10 @@ import makeConfig from './fixtures/config.js'
  * - src/lane.ts `overrideAuth` stashing `getDefault()`'s value instead of what `inner` returned: (unit) "stashes what the site's override
  *   returned".
  * - src/tool.ts the gate's `check` not called (or its `data` not merged): the gate cases.
- * - src/keepPublishedVersion.ts the hook returning `args` unchanged: "an unpublish from the admin button keeps the published
- *   version, and the guard still holds" (the published row is gone: 0 rows) and the unit "clears the unpublish flag". Taking
- *   the hook out of the fixture's `beforeOperation` instead makes `wiringProblem` refuse the collection.
- * - src/keepPublishedVersion.ts the latest-row narrowing removed (always clear the flag): "an invalid newer draft does not block
- *   the owner taking a valid live document down" (the unpublish validates the whole draft and is refused).
+ * - src/keepPublishedVersion.ts the `saveVersion` copy removed: "an unpublish from the admin button keeps the published version".
+ * - src/keepPublishedVersion.ts the copy replaced by clearing `unpublishAllLocales` (the 0.3.1 mechanism): "a document that fails a
+ *   validator added after it went live can still be taken down" (whole-document validation refuses it with a 400).
+ * - src/keepPublishedVersion.ts the latest-row check removed (always copy): the unit "inserts nothing when the latest row is a draft".
  * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
  * - src/wiring.ts the `keepPublishedVersion` check: "refuses a listed collection that is not wired (no keepPublishedVersion)".
  * - src/access.ts `hideOwnerUnpublishedFromMcp` returning `allowed`: "an MCP find does not list a document the owner took down".
@@ -391,6 +390,20 @@ describe('the publish lane over MCP', () => {
       const list = textOf(found.body)
       expect(list).toMatch(new RegExp(`"id":${control.id},`))
       expect(list).not.toMatch(new RegExp(`"id":${live.id},`))
+    })
+
+    it('a document that fails a validator added after it went live can still be taken down from the admin', async () => {
+      const live = await liveStudy()
+      tightened.on = true
+      try {
+        const res = await adminUnpublish('case-studies', live.id)
+        expect(res.status, await res.clone().text()).toBe(200)
+      } finally {
+        tightened.on = false
+      }
+      expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      expect(await standingOf(payload, 'case-studies', live.id)).toBe('retired')
+      expect(await publishedRows(live.id)).toBeGreaterThanOrEqual(1)
     })
 
     it('an invalid newer draft does not block the owner taking a valid live document down', async () => {

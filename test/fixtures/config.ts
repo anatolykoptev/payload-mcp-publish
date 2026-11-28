@@ -8,6 +8,9 @@ import { z } from 'zod'
 import { hideOwnerUnpublishedFromMcp, mcpPublishLane } from '../../src/index.js'
 import { draftOnly } from './draftOnly.js'
 
+/** A validator a site tightens after documents went live: when `on`, `legacy` becomes required for every save that validates it. */
+export const tightened = { on: false }
+
 const dir = path.resolve(process.cwd(), 'test/.tmp')
 mkdirSync(dir, { recursive: true })
 
@@ -95,6 +98,11 @@ const caseStudies: CollectionConfig = {
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
     { name: 'summary', type: 'textarea' },
+    {
+      name: 'legacy',
+      type: 'text',
+      validate: (value: unknown) => (tightened.on && !value ? 'legacy is required now.' : true),
+    },
     {
       name: 'verification',
       type: 'group',
