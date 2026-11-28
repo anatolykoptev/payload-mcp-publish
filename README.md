@@ -81,7 +81,7 @@ unpublish, and the published row stays. One trade-off: the unpublish then valida
 submitted fields. Collections with `versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
 
 **Upgrading.** Add the hook and set `maxPerDoc: 0` (no database migration). Documents the owner took down
-*before* this release may already have lost their published row (the old unpublish overwrote it), and neither the hook nor
+_before_ this release may already have lost their published row (the old unpublish overwrote it), and neither the hook nor
 unlimited retention can bring it back. Reconcile the known takedowns for each lane collection before relying on the guard
 for them: delete them, or have the owner republish and unpublish them again in the admin, or keep agents off them, because the guard reads such a
 document as never published.
