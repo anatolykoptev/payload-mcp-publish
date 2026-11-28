@@ -36,11 +36,9 @@ export const standingOf = async (
   const row = await readMainRow(payload, collection, id, req)
   if (!row || row._status === 'published') return 'live'
   if (row[EVER_PUBLISHED] === true) return 'retired'
-  const { docs } = await payload.findVersions({
+  const { docs } = await payload.db.findVersions({
     collection,
-    depth: 0,
     limit: 0,
-    overrideAccess: true,
     pagination: false,
     select: SELECT as never,
     where: { parent: { equals: id } },
@@ -68,11 +66,9 @@ export const ownerUnpublishedIds = async (payload: Payload, collection: Collecti
   const unflagged = notLive.filter((d) => !flagged(d)).map((d) => d.id)
   if (!unflagged.length) return ids
   // History fallback for documents whose flag was never backfilled: only the published versions, a `parent` each.
-  const { docs } = await payload.findVersions({
+  const { docs } = await payload.db.findVersions({
     collection,
-    depth: 0,
     limit: 0,
-    overrideAccess: true,
     pagination: false,
     select: { parent: true } as never,
     where: { and: [{ parent: { in: unflagged } }, { 'version._status': { equals: 'published' } }] },

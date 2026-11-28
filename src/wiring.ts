@@ -34,6 +34,9 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   if (!before.includes(recordEverPublished)) {
     return `${collection} is not wired: add \`lane.recordEverPublished\` to its \`hooks.beforeChange\`. Without it nothing records that the owner took a document down.`
   }
+  if (before[before.length - 1] !== recordEverPublished) {
+    return `${collection} is not wired: \`lane.recordEverPublished\` must be the last of its \`hooks.beforeChange\`. A later hook that rebuilds \`data\` would drop the flag.`
+  }
   const flag = (config.fields as unknown as { access?: Record<string, unknown>; name?: string; type?: string }[]).find(
     (f) => f.name === EVER_PUBLISHED,
   )

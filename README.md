@@ -68,14 +68,15 @@ On every collection you listed, add the field and the hook:
 
 ```ts
 fields: [lane.everPublishedField() /* hidden checkbox `mcpEverPublished`; no field-level access */, /* your fields */],
-hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished] },
+hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished] }, // recordEverPublished LAST: a later hook rebuilding `data` would drop the flag
 versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: the fallback for unflagged documents needs every version
 ```
 
 `recordEverPublished` sets the flag on every write of the main row: `true` once the row has been published, whatever a client
 sends. It reads the main row before the write, so the unpublish's own write already carries `true`. Draft saves do not write
 the main row, so they neither set nor clear it. Adding the field adds a column: generate a migration (`payload migrate:create`)
-and backfill the flag once in it, for documents published before the flag existed:
+and backfill the flag once, for documents published before the flag existed: append the loop below to the same `up`, AFTER
+the generated SQL that adds the column, and list exactly the lane collections:
 
 ```ts
 import { backfillEverPublished } from 'payload-mcp-publish'
@@ -85,7 +86,7 @@ export async function up({ payload, req }: MigrateUpArgs) {
 }
 ```
 
-`backfillEverPublished` is idempotent: it flags every document whose main row is published or that has a published version row.
+A raw `payload.db.updateOne` that unpublishes bypasses the hook; that is out of scope. `backfillEverPublished` is idempotent: it flags every document whose main row is published or that has a published version row.
 
 **Upgrading from 0.1.0 to 0.4.0.** Nothing from the 0.1.0 wiring is removed. Add `lane.everPublishedField()` to `fields`, add
 `lane.recordEverPublished` to `hooks.beforeChange`, set `maxPerDoc: 0`, and run `backfillEverPublished` from a migration. The

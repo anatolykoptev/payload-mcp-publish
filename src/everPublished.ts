@@ -47,9 +47,12 @@ export const readMainRow = async (
  *
  * A draft save over a published document does not write the main row (Payload skips `db.updateOne` for a draft,
  * `collections/operations/utilities/update.js` `if (!isSavingDraft)`), so it can neither set nor clear the flag; the value
- * it puts in the draft's version row is not read by the guard. `restoreVersion` does not run collection `beforeChange`
- * hooks and writes the restored version's value of the flag; the restore inserts a version row (it never overwrites the
- * latest one), so the history fallback in `standingOf` still sees a published row there.
+ * it puts in the draft's version row is not read by the guard. `restoreVersion` runs collection `beforeChange`
+ * hooks (`restoreVersion.js` L196-209, operation 'update') and its data reaches `db.updateOne` (L242), so the restore's own
+ * write carries the flag like any other main-row write; a restore as a draft does not write the main row.
+ *
+ * The hook must be the last collection `beforeChange` hook: a later hook that rebuilds `data` would drop the flag
+ * (`wiringProblem` refuses another order).
  *
  * Documents taken down before the flag existed carry no flag: `backfillEverPublished` sets it once from the main rows and
  * the version history.

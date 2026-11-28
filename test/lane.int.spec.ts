@@ -42,9 +42,11 @@ import makeConfig, { tightened } from './fixtures/config.js'
  * - src/lane.ts `overrideAuth` stashing `getDefault()`'s value instead of what `inner` returned: (unit) "stashes what the site's override
  *   returned".
  * - src/tool.ts the gate's `check` not called (or its `data` not merged): the gate cases.
- * - src/everPublished.ts `recordEverPublished` returning `data` unchanged: "an unpublish from the admin button leaves no published
- *   version row, and the document is still retired" (standing `never`), the tightened-validator, pending-draft and bulk cases, and the
- *   unit "writes the flag".
+ * - src/everPublished.ts `recordEverPublished` returning `data` unchanged (re-run: 10 RED): integration "an unpublish from the admin
+ *   button leaves no published version row...", "a document that fails a validator added after it went live...", "a live document with a
+ *   newer pending draft...", "a real bulk REST unpublish retires the document...", "restoring a draft version over a published
+ *   document retires it", "the flag cannot be set from outside..."; unit "writes the flag from the raw main row...", "ignores
+ *   data._status and originalDoc._status...", "reads the main row raw by id...", "writes false on create...".
  * - src/ownerUnpublished.ts `standingOf` ignoring the flag (history only): the same cases.
  * - src/wiring.ts the `recordEverPublished`, field and field-access checks: "refuses a listed collection that is not wired (no
  *   recordEverPublished / no field / field access)".
@@ -437,10 +439,12 @@ describe('the publish lane over MCP', () => {
       const res = await adminUnpublish('case-studies', live.id)
       expect(res.status, await res.clone().text()).toBe(200)
       expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      expect(await flagOf(live.id)).toBe(true)
       await expectGuarded(live.id)
       const valid = await liveStudy()
       await payload.update({ collection: 'case-studies', data: { title: 'Pending' }, draft: true, id: valid.id })
       expect((await adminUnpublish('case-studies', valid.id)).status).toBe(200)
+      expect(await flagOf(valid.id)).toBe(true)
       await expectGuarded(valid.id)
     })
 
@@ -450,6 +454,7 @@ describe('the publish lane over MCP', () => {
         const res = await bulkUnpublish(live.id, flag)
         expect(res.status, await res.clone().text()).toBe(200)
         expect((await status('case-studies', live.id, false))._status).toBe('draft')
+        expect(await flagOf(live.id)).toBe(true)
         await expectGuarded(live.id)
       }
     })
@@ -474,6 +479,7 @@ describe('the publish lane over MCP', () => {
       )
       expect(res.status, await res.clone().text()).toBe(200)
       expect((await status('case-studies', live.id, false))._status).toBe('draft')
+      expect(await flagOf(live.id)).toBe(true)
       await expectGuarded(live.id)
     })
 
@@ -505,6 +511,16 @@ describe('the publish lane over MCP', () => {
         data: { mcpEverPublished: true, title: 'Sends true' } as never,
         draft: true,
         id: never.id,
+      })
+      expect(await flagOf(never.id)).toBe(false)
+      expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
+      // A non-draft write of the main row (still a draft status) is where an unguarded value would be persisted.
+      await payload.update({
+        collection: 'case-studies',
+        data: { _status: 'draft', mcpEverPublished: true, title: 'Non-draft write sends true' } as never,
+        draft: false,
+        id: never.id,
+        overrideAccess: true,
       })
       expect(await flagOf(never.id)).toBe(false)
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
@@ -657,7 +673,7 @@ describe('the publish lane over MCP', () => {
       expect(textOf(body)).toMatch(/not wired/)
     })
 
-    it('refuses a listed collection that is not wired: no recordEverPublished, no field, a field with access', async () => {
+    it('refuses a listed collection that is not wired: no recordEverPublished, no field, a field with access, not last', async () => {
       const fake = (config: unknown) =>
         ({
           context: { mcpAccess: { posts: { update: true } } },
@@ -672,6 +688,7 @@ describe('the publish lane over MCP', () => {
       const handler = makePublishDraft({ collections: ['posts'] })
       const dry = (c: unknown) => handler({ collection: 'posts', dryRun: true, id: 1 }, fake(c))
       await expect(dry({ ...ok, hooks: { beforeChange: [publishPin] } })).rejects.toThrow(/recordEverPublished/)
+      await expect(dry({ ...ok, hooks: { beforeChange: [recordEverPublished, publishPin] } })).rejects.toThrow(/must be the last/)
       await expect(dry({ ...ok, fields: [] })).rejects.toThrow(/everPublishedField/)
       await expect(dry({ ...ok, fields: [{ ...everPublishedField(), type: 'text' }] })).rejects.toThrow(/everPublishedField/)
       await expect(dry({ ...ok, fields: [{ ...everPublishedField(), access: { update: () => false } }] })).rejects.toThrow(
