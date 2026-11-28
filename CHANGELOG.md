@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.0...v0.4.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **backfill:** keep each row's updatedAt ([#19](https://github.com/anatolykoptev/payload-mcp-publish/issues/19)) ([7303816](https://github.com/anatolykoptev/payload-mcp-publish/commit/7303816db815b6e1a135ba19d126cde903702766))
+
 ## [0.4.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.3.1...v0.4.0) (2026-11-28)
 
 
