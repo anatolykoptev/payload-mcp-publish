@@ -1,5 +1,5 @@
 import type { CollectionSlug, Field, Payload } from 'payload'
-import { keepPublishedVersion } from './keepPublishedVersion.js'
+import { EVER_PUBLISHED, recordEverPublished } from './everPublished.js'
 import { publishPin } from './pin.js'
 
 const localized = (fields: Field[] | undefined): boolean =>
@@ -31,13 +31,24 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   if (!before.includes(publishPin)) {
     return `${collection} is not wired: add \`lane.publishPin\` to its \`hooks.beforeChange\`. Nothing would pin the reviewed draft.`
   }
-  const beforeOperation = (config.hooks?.beforeOperation ?? []) as unknown[]
-  if (!beforeOperation.includes(keepPublishedVersion)) {
-    return `${collection} is not wired: add \`lane.keepPublishedVersion\` to its \`hooks.beforeOperation\`. Without it an unpublish in the admin overwrites the published version and the lane could republish what the owner took down.`
+  if (!before.includes(recordEverPublished)) {
+    return `${collection} is not wired: add \`lane.recordEverPublished\` to its \`hooks.beforeChange\`. Without it nothing records that the owner took a document down.`
+  }
+  if (before[before.length - 1] !== recordEverPublished) {
+    return `${collection} is not wired: \`lane.recordEverPublished\` must be the last of its \`hooks.beforeChange\`. A later hook that rebuilds \`data\` would drop the flag.`
+  }
+  const flag = (config.fields as unknown as { access?: Record<string, unknown>; name?: string; type?: string }[]).find(
+    (f) => f.name === EVER_PUBLISHED,
+  )
+  if (flag?.type !== 'checkbox') {
+    return `${collection} is not wired: add \`lane.everPublishedField()\` to its \`fields\` (a checkbox named \`${EVER_PUBLISHED}\`) and run \`backfillEverPublished\` in the migration that adds the column.`
+  }
+  if (flag.access && Object.keys(flag.access).length) {
+    return `${collection}: the \`${EVER_PUBLISHED}\` field has field-level access; remove it, or Payload drops the flag for some writers and the takedown goes unrecorded.`
   }
   const max = (config.versions as { maxPerDoc?: number } | false | undefined) || undefined
   if (max?.maxPerDoc !== 0) {
-    return `${collection} keeps a capped version history (\`versions.maxPerDoc\` is ${String(max?.maxPerDoc)}): set \`maxPerDoc: 0\`. Pruning drops the only published version, and the owner-unpublished guard then reads the document as never published.`
+    return `${collection} keeps a capped version history (\`versions.maxPerDoc\` is ${String(max?.maxPerDoc)}): set \`maxPerDoc: 0\`. The history fallback for documents without the flag needs every version: pruning can drop the only published row.`
   }
   if (payload.config.localization && localized(config.fields)) {
     return `${collection} has localized fields; the lane reviews one locale and would publish all of them. Publish it in the admin.`

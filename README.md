@@ -18,16 +18,16 @@ No code change, no deploy.
 - **The key's own scope.** The tool is unticked on every key (the plugin registers custom tools ticked), and a key also needs
   its own `update` box for the collection: the tool never widens a key.
 - **A collection allowlist.** Only the collections you list can publish from here.
-- **What the owner took down stays down while its published version is in the history.** Payload keeps no record that the owner unpublished a document: a never-published
-  and an unpublished document both have a draft live row, and the only evidence is the version history. A document whose live
-  row is not published and that has a published version in its history is `retired`: `publishDraft` refuses it, **every MCP
-  update of it is refused** (so an agent cannot push the evidence out by saving drafts), and `hideOwnerUnpublishedFromMcp`
-  hides it from MCP reads. The owner republishes or edits it in the admin. The version history is the record: **keep every version**
-  (`versions.maxPerDoc` unlimited), because once the history has lost the published version the guard cannot tell. The admin's
-  Unpublish button would overwrite the only published row; `lane.keepPublishedVersion` (below) makes it insert a draft row instead.
+- **What the owner took down stays down.** A never-published and an unpublished document both have a draft main row, so the lane
+  keeps a sticky per-document flag, `mcpEverPublished`, written in the same row write as the takedown (`lane.recordEverPublished`).
+  A document whose main row is not published and whose flag is set is `retired`: `publishDraft` refuses it, **every MCP
+  update of it is refused**, and `hideOwnerUnpublishedFromMcp` hides it from MCP reads. The owner republishes or edits it in the
+  admin. The version history is not the record: Payload rewrites the latest version row in place on the admin's Unpublish, so a
+  document published once can end up with no published row. The history is only the fallback for documents whose flag was never
+  backfilled, which is why the lane also requires `versions.maxPerDoc: 0`.
 - **An MCP write never publishes.** `publishPin` refuses any MCP create or update whose data says `_status: 'published'`,
   whatever the site's draft-only hook does, so the stock update tool is not a second publish path.
-- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin` and `lane.keepPublishedVersion`, an unlimited history (`versions.maxPerDoc: 0`), and refuses
+- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin`, `lane.recordEverPublished` and the `mcpEverPublished` field (with no field-level access), an unlimited history (`versions.maxPerDoc: 0`), and refuses
   a collection with localized fields on a localized site (the diff and digest would cover one locale of several).
 - **Only "not found" is "not found".** Access errors, TOTP refusals and database failures are reported as they are.
 - **An optional site gate** (a verification basis the owner must state, a required source, a freshness rule) runs on the dry
@@ -64,27 +64,37 @@ export const mcp = mcpPlugin({
 })
 ```
 
-On every collection you listed, add the hook:
+On every collection you listed, add the field and the hook:
 
 ```ts
-hooks: {
-  beforeChange: [lane.publishPin],
-  beforeOperation: [lane.keepPublishedVersion], // next to your draft-only hook
-},
-versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: pruning would drop the published row
+fields: [lane.everPublishedField() /* hidden checkbox `mcpEverPublished`; no field-level access */, /* your fields */],
+hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished] }, // recordEverPublished LAST: a later hook rebuilding `data` would drop the flag
+versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: the fallback for unflagged documents needs every version
 ```
 
-`keepPublishedVersion` clears `unpublishAllLocales` on an update. Payload's admin Unpublish button sends that flag, and with it
-Payload rewrites the latest version row in place, so a document published once and then unpublished loses its only published
-row and the guard reads it as never published. Without the flag the unpublish adds a draft version, like a bulk or scheduled
-unpublish, and the published row stays. One trade-off: the unpublish then validates the whole document instead of only the
-submitted fields. Collections with `versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
+`recordEverPublished` sets the flag on every write of the main row: `true` once the row has been published, whatever a client
+sends. It reads the main row before the write, so the unpublish's own write already carries `true`. Draft saves do not write
+the main row, so they neither set nor clear it. Adding the field adds a column: generate a migration (`payload migrate:create`)
+and backfill the flag once, for documents published before the flag existed: append the loop below to the same `up`, AFTER
+the generated SQL that adds the column, and list exactly the lane collections:
 
-**Upgrading.** Add the hook and set `maxPerDoc: 0` (no database migration). Documents the owner took down
-_before_ this release may already have lost their published row (the old unpublish overwrote it), and neither the hook nor
-unlimited retention can bring it back. Reconcile the known takedowns for each lane collection before relying on the guard
-for them: delete them, or have the owner republish and unpublish them again in the admin, or keep agents off them, because the guard reads such a
-document as never published.
+```ts
+import { backfillEverPublished } from 'payload-mcp-publish'
+
+export async function up({ payload, req }: MigrateUpArgs) {
+  for (const collection of ['posts', 'products']) await backfillEverPublished(payload, collection, { req })
+}
+```
+
+A raw `payload.db.updateOne` that unpublishes bypasses the hook; that is out of scope. `backfillEverPublished` is idempotent: it flags every document whose main row is published or that has a published version row.
+
+**Upgrading from 0.1.0 to 0.4.0.** Nothing from the 0.1.0 wiring is removed. Add `lane.everPublishedField()` to `fields`, add
+`lane.recordEverPublished` to `hooks.beforeChange`, set `maxPerDoc: 0`, and run `backfillEverPublished` from a migration. The
+0.2.0 Claude Code hook is optional client setup. If you wired `lane.keepPublishedVersion` (0.3.x), remove it: it is gone. A
+document the owner took down before the flag existed, with its published version row already overwritten, is unrecoverable:
+neither the flag nor the backfill can tell it from a never-published one. Reconcile the known takedowns for each lane collection
+before relying on the guard for them: delete them, have the owner republish and unpublish them again in the admin, or keep agents off
+them.
 
 The lane does not make writes drafts. Keep (or add) a draft-only `beforeOperation` hook for MCP requests, as your site
 already has: it must let the lane's own publish through. That is automatic, because the lane's update runs without the MCP
@@ -92,7 +102,7 @@ already has: it must let the lane's own publish through. That is automatic, beca
 `publishPin` now refuses it. A draft-only hook must not rewrite reads that pass `overrideAccess: true` (the lane's own
 checks read the live row that way, and so do IndexNow-style system reads).
 
-Adding the tool adds a permission column to the API-key table: generate a migration (`payload migrate:create`).
+Adding the tool adds a permission column to the API-key table: the same migration covers it.
 
 ### A site gate
 
