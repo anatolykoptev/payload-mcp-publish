@@ -36,14 +36,13 @@ export const keepPublishedVersion: CollectionBeforeOperationHook = async ({ args
   const { data, id, unpublishAllLocales } = args as { data?: { _status?: unknown }; id?: number | string; unpublishAllLocales?: unknown }
   if (!asked(unpublishAllLocales) || data?._status !== 'draft' || hasLocalizeStatusEnabled(collection)) return args
   if (id !== undefined && id !== null) {
-    const { docs } = await req.payload.findVersions({
+    // The same raw lookup Payload's `updateLatestVersion` makes (3.93, versions/updateLatestVersion.js), so the decision
+    // reads the very row the unpublish would overwrite: no read hooks, no access, no trash filter. Read-only.
+    const { docs } = await req.payload.db.findVersions({
       collection: collection.slug as CollectionSlug,
-      depth: 0,
       limit: 1,
-      overrideAccess: true,
       pagination: false,
       req,
-      select: { version: { _status: true } } as never,
       sort: '-updatedAt',
       where: { parent: { equals: id } },
     })

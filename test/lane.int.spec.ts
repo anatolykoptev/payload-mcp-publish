@@ -356,7 +356,7 @@ describe('the publish lane over MCP', () => {
         data: { email: adminEmail, password: 'correct-horse-battery-staple' },
       })
       return REST_PATCH(config)(
-        new Request(`${ORIGIN}/api/${collection}/${id}?unpublishAllLocales=true`, {
+        new Request(`${ORIGIN}/api/${collection}/${id}?depth=0&fallback-locale=null&unpublishAllLocales=true`, {
           body: JSON.stringify({ _status: 'draft' }),
           headers: { authorization: `JWT ${token}`, 'content-type': 'application/json' },
           method: 'PATCH',

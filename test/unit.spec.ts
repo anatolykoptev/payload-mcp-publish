@@ -153,7 +153,7 @@ describe('rich text rendering', () => {
 })
 
 describe('keepPublishedVersion', () => {
-  /** `latest` is the status of the newest version row; `lookups` records the findVersions calls. */
+  /** `latest` is the status of the newest version row; `lookups` records the adapter's findVersions calls. */
   const run = async (
     operation: string,
     args: Record<string, unknown>,
@@ -162,9 +162,11 @@ describe('keepPublishedVersion', () => {
     const lookups: unknown[] = []
     const req = {
       payload: {
-        findVersions: async (q: unknown) => {
-          lookups.push(q)
-          return { docs: [{ version: { _status: latest } }] }
+        db: {
+          findVersions: async (q: unknown) => {
+            lookups.push(q)
+            return { docs: [{ version: { _status: latest } }] }
+          },
         },
       },
     }
