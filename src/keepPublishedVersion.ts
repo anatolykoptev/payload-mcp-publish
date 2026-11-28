@@ -31,7 +31,15 @@ const asked = (flag: unknown): boolean => (typeof flag === 'string' ? flag === '
  *
  * Without this hook the guard fails open silently, so `wiringProblem` refuses a lane collection that lacks it.
  */
-export const keepPublishedVersion: CollectionBeforeOperationHook = async ({ args, collection, operation, req }) => {
+/** Hook argument for one collection; the hook is generic so a typed `CollectionConfig<'posts'>` accepts it. */
+type HookArgs<TSlug extends CollectionSlug> = Parameters<CollectionBeforeOperationHook<TSlug>>[0]
+
+export const keepPublishedVersion = async <TSlug extends CollectionSlug>({
+  args,
+  collection,
+  operation,
+  req,
+}: HookArgs<TSlug>): Promise<HookArgs<TSlug>['args']> => {
   if (operation !== 'update') return args
   const { data, id, unpublishAllLocales } = args as { data?: { _status?: unknown }; id?: number | string; unpublishAllLocales?: unknown }
   if (!asked(unpublishAllLocales) || data?._status !== 'draft' || hasLocalizeStatusEnabled(collection)) return args
