@@ -68,14 +68,21 @@ const CHUNK = 500
 
 /**
  * Sets the flag on every document whose main row is published or that has a published version row. Idempotent. Call it
- * once from the migration that adds the column (`payload.db` calls only: no hooks, no versions written).
+ * once from the migration that adds the column (`payload.db` calls only: no hooks, no versions written, `updatedAt` kept).
  */
 export const backfillEverPublished = async (
   payload: Payload,
   collection: CollectionSlug,
   { req }: { req?: Partial<PayloadRequest> } = {},
 ): Promise<void> => {
-  const base = { collection, data: { [EVER_PUBLISHED]: true }, returning: false, ...(req ? { req } : {}) }
+  // `updatedAt: null` keeps each row's modification date: the drizzle adapter stamps an omitted `updatedAt` with now
+  // (transform/write/traverseFields.js), which would move every page's sitemap lastmod to the migration's date.
+  const base = {
+    collection,
+    data: { [EVER_PUBLISHED]: true, updatedAt: null },
+    returning: false,
+    ...(req ? { req } : {}),
+  }
   await payload.db.updateMany({ ...base, where: { _status: { equals: 'published' } } })
   const { docs } = await payload.db.findVersions({
     collection,
