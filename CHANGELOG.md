@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.3.0...v0.3.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **keep-published:** type the hook generically so typed collection configs accept it ([#13](https://github.com/anatolykoptev/payload-mcp-publish/issues/13)) ([7b6059c](https://github.com/anatolykoptev/payload-mcp-publish/commit/7b6059c14992768ecad18486f9f0475ee7431547))
+
 ## [0.3.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.2.0...v0.3.0) (2026-11-28)
 
 
