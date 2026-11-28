@@ -47,7 +47,9 @@ import makeConfig, { tightened } from './fixtures/config.js'
  *   newer pending draft...", "a real bulk REST unpublish retires the document...", "restoring a draft version over a published
  *   document retires it", "the flag cannot be set from outside..."; unit "writes the flag from the raw main row...", "ignores
  *   data._status and originalDoc._status...", "reads the main row raw by id...", "writes false on create...".
- * - src/ownerUnpublished.ts `standingOf` ignoring the flag (history only): the same cases.
+ * - src/ownerUnpublished.ts `standingOf` ignoring the flag (history only): the cases whose published row is gone — "an unpublish
+ *   from the admin button...", "a document that fails a validator added after it went live..." and the flagged bulk unpublish;
+ *   the others still pass through the history fallback.
  * - src/wiring.ts the `recordEverPublished`, field and field-access checks: "refuses a listed collection that is not wired (no
  *   recordEverPublished / no field / field access)".
  * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
