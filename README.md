@@ -22,11 +22,12 @@ No code change, no deploy.
   and an unpublished document both have a draft live row, and the only evidence is the version history. A document whose live
   row is not published and that has a published version in its history is `retired`: `publishDraft` refuses it, **every MCP
   update of it is refused** (so an agent cannot push the evidence out by saving drafts), and `hideOwnerUnpublishedFromMcp`
-  hides it from MCP reads. The owner republishes or edits it in the admin. The history is pruned (`versions.maxPerDoc`), and
-  once it has lost the published version the guard cannot tell: **retired documents are best deleted. Delete what you retire.**
+  hides it from MCP reads. The owner republishes or edits it in the admin. The version history is the record: **keep every version**
+  (`versions.maxPerDoc` unlimited), because once the history has lost the published version the guard cannot tell. The admin's
+  Unpublish button would overwrite the only published row; `lane.keepPublishedVersion` (below) makes it insert a draft row instead.
 - **An MCP write never publishes.** `publishPin` refuses any MCP create or update whose data says `_status: 'published'`,
   whatever the site's draft-only hook does, so the stock update tool is not a second publish path.
-- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin`, and refuses
+- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin` and `lane.keepPublishedVersion`, and refuses
   a collection with localized fields on a localized site (the diff and digest would cover one locale of several).
 - **Only "not found" is "not found".** Access errors, TOTP refusals and database failures are reported as they are.
 - **An optional site gate** (a verification basis the owner must state, a required source, a freshness rule) runs on the dry
@@ -66,9 +67,18 @@ export const mcp = mcpPlugin({
 On every collection you listed, add the hook:
 
 ```ts
-hooks: { beforeChange: [lane.publishPin] },
+hooks: {
+  beforeChange: [lane.publishPin],
+  beforeOperation: [lane.keepPublishedVersion], // next to your draft-only hook
+},
 versions: { drafts: true },
 ```
+
+`keepPublishedVersion` clears `unpublishAllLocales` on an update. Payload's admin Unpublish button sends that flag, and with it
+Payload rewrites the latest version row in place, so a document published once and then unpublished loses its only published
+row and the guard reads it as never published. Without the flag the unpublish adds a draft version, like a bulk or scheduled
+unpublish, and the published row stays. One trade-off: the unpublish then validates the whole document instead of only the
+submitted fields. Collections with `versions.drafts.localizeStatus` are left alone. A lane collection without the hook is refused.
 
 The lane does not make writes drafts. Keep (or add) a draft-only `beforeOperation` hook for MCP requests, as your site
 already has: it must let the lane's own publish through. That is automatic, because the lane's update runs without the MCP

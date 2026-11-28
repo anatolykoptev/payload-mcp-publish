@@ -60,7 +60,7 @@ export const lane = mcpPublishLane({
 
 const hooks = {
   beforeChange: [lane.publishPin],
-  beforeOperation: [draftOnly],
+  beforeOperation: [draftOnly, lane.keepPublishedVersion],
 }
 
 const posts: CollectionConfig = {

@@ -1,7 +1,7 @@
 import type { CollectionConfig, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { diffSummary, lexicalText, mcpPublishLane } from '../src/index.js'
+import { diffSummary, keepPublishedVersion, lexicalText, mcpPublishLane } from '../src/index.js'
 import { offByDefault } from '../src/lane.js'
 
 /**
@@ -149,5 +149,34 @@ describe('rich text rendering', () => {
     ).join('\n')
     expect(lines).toContain('\\"value\\":4')
     expect(lines).not.toContain('identical')
+  })
+})
+
+describe('keepPublishedVersion', () => {
+  const run = (operation: string, args: Record<string, unknown>, versions: unknown = { drafts: true }) =>
+    (keepPublishedVersion as unknown as (a: unknown) => unknown)({ args, collection: { versions }, operation })
+
+  it('clears the unpublish flag on an update, as a string from REST or a boolean', () => {
+    expect(run('update', { id: 1, unpublishAllLocales: 'true' })).toEqual({ id: 1, unpublishAllLocales: false })
+    expect(run('update', { id: 1, unpublishAllLocales: true })).toEqual({ id: 1, unpublishAllLocales: false })
+  })
+
+  it('leaves an update without the flag, or with it false, untouched', () => {
+    const none = { id: 1 }
+    expect(run('update', none)).toBe(none)
+    const off = { id: 1, unpublishAllLocales: 'false' }
+    expect(run('update', off)).toBe(off)
+  })
+
+  it('leaves a collection with localized status alone', () => {
+    const args = { id: 1, unpublishAllLocales: 'true' }
+    expect(run('update', args, { drafts: { localizeStatus: true } })).toBe(args)
+  })
+
+  it('passes other operations through', () => {
+    const args = { unpublishAllLocales: true }
+    expect(run('create', args)).toBe(args)
+    expect(run('read', args)).toBe(args)
+    expect(run('delete', args)).toBe(args)
   })
 })
