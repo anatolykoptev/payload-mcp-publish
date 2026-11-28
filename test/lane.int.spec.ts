@@ -538,7 +538,7 @@ describe('the publish lane over MCP', () => {
       expect(await flagOf(id)).toBe(true)
     })
 
-    it('backfillEverPublished flags published rows and documents with a published version, and is idempotent', async () => {
+    it('backfillEverPublished flags published rows and documents with a published version, keeps updatedAt, and is idempotent', async () => {
       const setFlag = (id: number | string, value: boolean) =>
         payload.db.updateOne({ collection: 'case-studies', data: { mcpEverPublished: value }, id })
       // Pre-flag states: a published main row, a draft main row with a published version row, and a never-published draft.
@@ -551,6 +551,9 @@ describe('the publish lane over MCP', () => {
         data: { slug: uniq('never'), title: 'Never' } as never,
         draft: true,
       })
+      const updatedAt = async (id: number | string) =>
+        ((await payload.db.findOne({ collection: 'case-studies', where: { id: { equals: id } } })) as { updatedAt?: string })?.updatedAt
+      const stamps = { published: await updatedAt(published.id), taken: await updatedAt(taken) }
       // Until the backfill the guard falls back to the history, and the list finds the same document.
       expect(await standingOf(payload, 'case-studies', taken)).toBe('retired')
       expect(await ownerUnpublishedIds(payload, 'case-studies')).toContain(taken)
@@ -559,6 +562,9 @@ describe('the publish lane over MCP', () => {
         expect(await flagOf(published.id)).toBe(true)
         expect(await flagOf(taken)).toBe(true)
         expect(await flagOf(never.id)).toBe(false)
+        // The backfill changes no modification date (a site's sitemap lastmod reads it).
+        expect(await updatedAt(published.id)).toBe(stamps.published)
+        expect(await updatedAt(taken)).toBe(stamps.taken)
       }
       expect(await standingOf(payload, 'case-studies', never.id)).toBe('never')
     })
