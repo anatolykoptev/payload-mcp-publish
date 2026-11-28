@@ -7,8 +7,10 @@ import { NotFound } from 'payload'
  * - `retired` when a published version is in its history;
  * - `never` otherwise.
  *
- * The history is pruned (`versions.maxPerDoc`, oldest first), and once it has lost the published version the guard cannot
- * tell. Retired documents are best deleted: delete what you retire. Until then the lane refuses every MCP update of a
+ * The version history is the record: keep every version (`versions.maxPerDoc` unlimited, or a limit well above what
+ * agents can write between two owner decisions), because a history that has lost the published version reads as `never`.
+ * An unpublish in the admin used to overwrite the only published row; `keepPublishedVersion` stops that, and
+ * the lane refuses a collection that does not carry it. The lane also refuses every MCP update of a
  * `retired` document, so an agent cannot push the evidence out by saving drafts.
  */
 export type Standing = 'live' | 'never' | 'retired'

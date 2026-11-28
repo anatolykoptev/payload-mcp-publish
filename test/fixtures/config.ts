@@ -60,14 +60,14 @@ export const lane = mcpPublishLane({
 
 const hooks = {
   beforeChange: [lane.publishPin],
-  beforeOperation: [draftOnly],
+  beforeOperation: [draftOnly, lane.keepPublishedVersion],
 }
 
 const posts: CollectionConfig = {
   slug: 'posts',
   access: { read: readLatest },
   hooks,
-  versions: { drafts: true },
+  versions: { drafts: true, maxPerDoc: 0 },
   fields: [
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
@@ -84,13 +84,13 @@ const posts: CollectionConfig = {
   ],
 }
 
-// Hyphenated slug (`caseStudies` on a key), a short history so pruning is reachable, a publish gate, and a read
+// Hyphenated slug (`caseStudies` on a key), unlimited history, a publish gate, and a read
 // that hides what the owner took down from an MCP key.
 const caseStudies: CollectionConfig = {
   slug: 'case-studies',
   access: { read: hideOwnerUnpublishedFromMcp('case-studies', readLatest as never) },
   hooks,
-  versions: { drafts: true, maxPerDoc: 3 },
+  versions: { drafts: true, maxPerDoc: 0 },
   fields: [
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },

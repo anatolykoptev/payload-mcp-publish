@@ -1,4 +1,5 @@
 import type { CollectionSlug, Field, Payload } from 'payload'
+import { keepPublishedVersion } from './keepPublishedVersion.js'
 import { publishPin } from './pin.js'
 
 const localized = (fields: Field[] | undefined): boolean =>
@@ -29,6 +30,14 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   const before = (config.hooks?.beforeChange ?? []) as unknown[]
   if (!before.includes(publishPin)) {
     return `${collection} is not wired: add \`lane.publishPin\` to its \`hooks.beforeChange\`. Nothing would pin the reviewed draft.`
+  }
+  const beforeOperation = (config.hooks?.beforeOperation ?? []) as unknown[]
+  if (!beforeOperation.includes(keepPublishedVersion)) {
+    return `${collection} is not wired: add \`lane.keepPublishedVersion\` to its \`hooks.beforeOperation\`. Without it an unpublish in the admin overwrites the published version and the lane could republish what the owner took down.`
+  }
+  const max = (config.versions as { maxPerDoc?: number } | false | undefined) || undefined
+  if (max?.maxPerDoc !== 0) {
+    return `${collection} keeps a capped version history (\`versions.maxPerDoc\` is ${String(max?.maxPerDoc)}): set \`maxPerDoc: 0\`. Pruning drops the only published version, and the owner-unpublished guard then reads the document as never published.`
   }
   if (payload.config.localization && localized(config.fields)) {
     return `${collection} has localized fields; the lane reviews one locale and would publish all of them. Publish it in the admin.`
