@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.5.1...v0.6.0) (2026-11-29)
+
+
+### Features
+
+* show the last takedown in the admin sidebar, read from the main row ([#29](https://github.com/anatolykoptev/payload-mcp-publish/issues/29)) ([bec9419](https://github.com/anatolykoptev/payload-mcp-publish/commit/bec94194d14a8c3b1a301866f8d54cfb5c4f2947))
+
 ## [0.5.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.5.0...v0.5.1) (2026-11-29)
 
 
