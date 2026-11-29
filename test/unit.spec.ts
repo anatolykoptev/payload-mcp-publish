@@ -327,11 +327,11 @@ describe('mcpTakedown', () => {
     expect(lookups).toHaveLength(1)
   })
 
-  it('stamps a write whose raw row was published, with explicit nulls when there is no user', async () => {
+  it('stamps a write that takes a published raw row down, with explicit nulls when there is no user', async () => {
     const req = { payload: { db: { findOne: async () => ({ _status: 'published' }) } }, context: {}, payloadAPI: 'local' }
     const out = await (recordEverPublished as unknown as (a: unknown) => Promise<Record<string, unknown>>)({
       collection: { slug: 'posts' },
-      data: { mcpTakedown: { at: '1999-01-01', by: 'forged' } },
+      data: { _status: 'draft', mcpTakedown: { at: '1999-01-01', by: 'forged' } },
       operation: 'update',
       originalDoc: { id: 5 },
       req,

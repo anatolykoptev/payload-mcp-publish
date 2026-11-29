@@ -9,7 +9,7 @@ import { ownerUnpublishedIds, standingOf, takedownOf } from '../src/ownerUnpubli
 import { publishPin } from '../src/pin.js'
 import { takedownField } from '../src/takedown.js'
 import { makePublishDraft } from '../src/tool.js'
-import makeConfig, { tightened } from './fixtures/config.js'
+import makeConfig, { renamedStrategy, tightened } from './fixtures/config.js'
 
 /**
  * The publish lane, driven through Payload's real REST handler with real API keys (`POST /api/mcp`),
@@ -584,6 +584,26 @@ describe('the publish lane over MCP', () => {
       const out = await call(secrets.all, 'updateCaseStudies', { id: created.id, mcpTakedown: forged, title: 'MCP forged update' })
       expect(failed(out.body), textOf(out.body)).toBe(false)
       expect(await rawStampOf(created.id)).toEqual(nulls)
+    })
+
+    it('hides the stamp from an MCP read even when the site renames the key user strategy to api-key', async () => {
+      const live = await liveStudy()
+      expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
+      await payload.update({ collection: 'case-studies', data: { _status: 'published' }, draft: false, id: live.id })
+      const stamp = await rawStampOf(live.id)
+      expect(stamp?.by).toBe(adminEmail)
+      renamedStrategy.on = true
+      try {
+        const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
+        expect(failed(found.body), textOf(found.body)).toBe(false)
+        expect(textOf(found.body)).toContain(`"id":${live.id},`)
+        expect(textOf(found.body)).not.toContain('mcpTakedown')
+        expect(textOf(found.body)).not.toContain(adminEmail)
+      } finally {
+        renamedStrategy.on = false
+      }
+      const admin = await restGet(live.id, await adminToken())
+      expect(((await admin.json()) as { mcpTakedown?: Record<string, unknown> }).mcpTakedown).toMatchObject({ by: adminEmail })
     })
 
     it('keeps the stamp out of anonymous and MCP reads, shows it to an admin, and writes it for a writer who cannot read it', async () => {
