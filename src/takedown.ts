@@ -68,18 +68,25 @@ export const takedownFor = (req: PayloadRequest): TakedownStamp => {
 export const noTakedown = emptyStamp
 
 /**
- * The stamp's one read policy: users of the admin auth collection, never MCP API keys. Exported as one named function so
- * the wiring check can verify that a collection uses this exact policy, not merely some read callback.
+ * The stamp's one read policy: users of the admin auth collection, never an MCP key. plugin-mcp's endpoint sets
+ * `req.payloadAPI = 'MCP'` before it resolves the key's user and passes that same `req` to every tool's `payload.find`,
+ * so the request marker is the reliable test; a site's `overrideAuth` may rename the user's `_strategy` (payload-totp
+ * compat sets `'api-key'`), so any API-key strategy is refused too. Exported as one named function so the wiring check
+ * can verify that a collection uses this exact policy, not merely some read callback.
  */
-export const canReadTakedown: FieldAccess = ({ req }) =>
-  Boolean(
-    req.user && req.user.collection === req.payload.config.admin.user && (req.user as { _strategy?: unknown })._strategy !== 'mcp-api-key',
-  )
+export const canReadTakedown: FieldAccess = ({ req }) => {
+  if (!req.user || req.user.collection !== req.payload.config.admin.user) return false
+  // `'MCP'` joins `payloadAPI`'s type only through plugin-mcp's module augmentation, which this package's build does not
+  // import; compare as a string so the build type-checks without it.
+  if ((req.payloadAPI as string) === 'MCP') return false
+  const strategy = (req.user as { _strategy?: unknown })._strategy
+  return strategy !== 'mcp-api-key' && strategy !== 'api-key'
+}
 
 /**
  * The hidden `mcpTakedown` group for every lane collection. Its children are written only by `recordEverPublished`.
  * Published documents are publicly readable, so the group's read access is limited to users of the admin auth collection
- * and excludes MCP API keys; there is deliberately no field-level create or update access to narrow the hook's write.
+ * and excludes MCP reads and API-key users; there is deliberately no field-level create or update access to narrow the hook's write.
  * It is a function so each collection gets its own object.
  */
 export const takedownField = (): Field => ({

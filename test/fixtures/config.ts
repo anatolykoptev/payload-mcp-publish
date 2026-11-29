@@ -10,6 +10,8 @@ import { draftOnly } from './draftOnly.js'
 
 /** A validator a site tightens after documents went live: when `on`, `legacy` becomes required for every save that validates it. */
 export const tightened = { on: false }
+/** Consumers' `overrideAuth` (payload-totp compat) renames the key user's strategy; a test switches that on. */
+export const renamedStrategy = { label: 'api-key', on: false }
 
 const dir = path.resolve(process.cwd(), 'test/.tmp')
 mkdirSync(dir, { recursive: true })
@@ -165,7 +167,12 @@ export default (name: string) =>
           unwired: { enabled: { find: true, update: true } },
           raw: { enabled: { create: true, find: true, update: true } },
         },
-        overrideAuth: lane.overrideAuth(),
+        overrideAuth: lane.overrideAuth(async (_req, getDefault) => {
+          const resolved = await getDefault()
+          const user = (resolved as { user?: { _strategy?: string } }).user
+          if (renamedStrategy.on && user) user._strategy = renamedStrategy.label
+          return resolved
+        }),
         overrideApiKeyCollection: (collection) => lane.offByDefault(collection),
         mcp: { tools: [lane.tool] },
       }),
