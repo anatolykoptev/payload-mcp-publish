@@ -1,4 +1,5 @@
-import type { Field, FieldAccess, PayloadRequest } from 'payload'
+import type { CollectionSlug, Field, FieldAccess, FieldHook, PayloadRequest } from 'payload'
+import { readMainRow } from './everPublished.js'
 
 /** The column group that records the last takedown. One name, used by the field, the hook, the readers and the wiring check. */
 export const TAKEDOWN = 'mcpTakedown'
@@ -84,21 +85,59 @@ export const canReadTakedown: FieldAccess = ({ req }) => {
 }
 
 /**
- * The hidden `mcpTakedown` group for every lane collection. Its children are written only by `recordEverPublished`.
- * Published documents are publicly readable, so the group's read access is limited to users of the admin auth collection
- * and excludes MCP reads and API-key users; there is deliberately no field-level create or update access to narrow the hook's write.
+ * The admin display reads the stamp from the main row, never from the row Payload handed over. The admin edit view of a
+ * drafts collection is fed by the latest version row, and a draft save over a live document puts a fresh stamp into that
+ * row (the collection `beforeChange` hook gets no draft flag, and the main-row write is skipped for a draft), so the
+ * version row's stamp can be false. The main row's stamp is the one `takedownOf` reads.
+ *
+ * The read policy is checked here, before the query: Payload runs a field's `afterRead` hooks before its `access.read`,
+ * so without this gate every anonymous and MCP read would pay a main-row query for a value that access then deletes.
+ * A list read (`findMany`) is left alone for the same reason: the admin edit view is a single-document read.
+ *
+ * A single read that carries no document id (the create form) gets an empty stamp. A single version read
+ * (`findVersionByID`, the admin's version view) shows the main row's stamp of its parent, not the version's own. A
+ * `findVersions` list is a `findMany` read and returns each version row's own stored stamp unchanged: for an admin that
+ * can be the false draft-save stamp of #28, which this display does not fix.
+ */
+const readFromMainRow: FieldHook = async ({ collection, data, findMany, req, value }) => {
+  if (findMany || !collection) return value
+  if (!(await canReadTakedown({ id: data?.id, data, doc: data, req } as never))) return value
+  const id = data?.id as number | string | undefined
+  if (id === undefined || id === null) return normalizeTakedown(null)
+  const row = await readMainRow(req.payload, collection.slug as CollectionSlug, id, req, { [TAKEDOWN]: true })
+  return normalizeTakedown(row?.[TAKEDOWN])
+}
+
+/**
+ * The `mcpTakedown` group for every lane collection, shown read-only in the admin sidebar as "Last takedown" once a stamp
+ * exists (`via` codes: `agent-publish`, `agent`, `api`, `local`, `system`). Its children are written only by
+ * `recordEverPublished`. Published documents are publicly readable, so the group's read access is limited to users of the
+ * admin auth collection and excludes MCP reads and API-key users; there is deliberately no field-level create or update
+ * access to narrow the hook's write. The admin form submits the read-only group back on save; the write hook ignores it.
  * It is a function so each collection gets its own object.
  */
 export const takedownField = (): Field => ({
   name: TAKEDOWN,
   type: 'group',
   access: { read: canReadTakedown },
-  admin: { hidden: true },
+  admin: {
+    condition: (data) => Boolean((data as Record<string, { at?: unknown } | undefined> | undefined)?.[TAKEDOWN]?.at),
+    description: 'Via: agent-publish (the publish tool), agent (an MCP key), api (REST or GraphQL), local (server code), system.',
+    position: 'sidebar',
+    readOnly: true,
+  },
+  hooks: { afterRead: [readFromMainRow] },
+  label: 'Last takedown',
   fields: [
-    { name: 'by', type: 'text' },
-    { name: 'userCollection', type: 'text' },
-    { name: 'userId', type: 'text' },
-    { name: 'via', type: 'text' },
-    { name: 'at', type: 'date' },
+    { name: 'by', type: 'text', label: 'By', admin: { readOnly: true } },
+    { name: 'userCollection', type: 'text', admin: { hidden: true } },
+    { name: 'userId', type: 'text', admin: { hidden: true } },
+    { name: 'via', type: 'text', label: 'Via', admin: { readOnly: true } },
+    {
+      name: 'at',
+      type: 'date',
+      label: 'At',
+      admin: { date: { displayFormat: 'MMM d, yyyy HH:mm', pickerAppearance: 'dayAndTime' }, readOnly: true },
+    },
   ],
 })

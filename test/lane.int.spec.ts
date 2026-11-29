@@ -674,6 +674,80 @@ describe('the publish lane over MCP', () => {
       expect(await rawStampOf(target.id)).toMatchObject({ by: 'writer@example.test', userId: String(userId), via: 'agent' })
     })
 
+    /** What the admin edit view reads: the latest draft, admin user, access enforced. */
+    const adminDraftRead = async (id: number | string) =>
+      (await payload.findByID({
+        collection: 'case-studies',
+        depth: 0,
+        draft: true,
+        id,
+        overrideAccess: false,
+        user: { collection: 'users', email: adminEmail, id: adminId } as never,
+      })) as unknown as { mcpTakedown?: RawStamp }
+
+    it('the admin draft read shows no stamp on a live document after a draft save (the version row holds a false one)', async () => {
+      const live = await liveStudy()
+      await payload.update({ collection: 'case-studies', data: { title: 'Draft only' }, draft: true, id: live.id })
+      const versions = await payload.findVersions({ collection: 'case-studies', where: { parent: { equals: live.id } } })
+      const latest = versions.docs.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] as unknown as {
+        version: { mcpTakedown?: RawStamp }
+      }
+      // The trap: the draft's own version row can carry a stamp of the draft save, not of a takedown.
+      expect(await rawStampOf(live.id)).toEqual(NO_STAMP)
+      const doc = await adminDraftRead(live.id)
+      expect(doc.mcpTakedown, JSON.stringify(latest.version.mcpTakedown)).toEqual(NO_STAMP)
+    })
+
+    it('the admin draft read shows the main-row stamp of the real takedown after a republish and a draft save', async () => {
+      const live = await liveStudy()
+      expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
+      const stamp = await rawStampOf(live.id)
+      expect(stamp).toMatchObject({ by: adminEmail, via: 'api' })
+      await payload.update({ collection: 'case-studies', data: { _status: 'published' }, draft: false, id: live.id })
+      await payload.update({ collection: 'case-studies', data: { title: 'Draft after republish' }, draft: true, id: live.id })
+      const doc = await adminDraftRead(live.id)
+      expect(doc.mcpTakedown).toEqual(stamp)
+    })
+
+    it('the admin read of one version shows the parent main-row stamp, and a list read does not crash', async () => {
+      const live = await liveStudy()
+      await payload.update({ collection: 'case-studies', data: { title: 'Draft only' }, draft: true, id: live.id })
+      const user = { collection: 'users', email: adminEmail, id: adminId } as never
+      const versions = await payload.findVersions({ collection: 'case-studies', where: { parent: { equals: live.id } } })
+      for (const v of versions.docs) {
+        const one = await payload.findVersionByID({ collection: 'case-studies', depth: 0, id: v.id, overrideAccess: false, user })
+        expect((one.version as { mcpTakedown?: RawStamp }).mcpTakedown).toEqual(NO_STAMP)
+      }
+      const list = await payload.find({
+        collection: 'case-studies',
+        draft: true,
+        overrideAccess: false,
+        user,
+        where: { id: { equals: live.id } },
+      })
+      expect(list.docs).toHaveLength(1)
+    })
+
+    it('an anonymous or MCP read pays no main-row query for the stamp', async () => {
+      const live = await liveStudy()
+      const original = payload.db.findOne
+      const wheres: unknown[] = []
+      payload.db.findOne = ((args: { collection: string; select?: Record<string, unknown> }) => {
+        if (args.select && 'mcpTakedown' in args.select) wheres.push(args.collection)
+        return original.call(payload.db, args as never)
+      }) as never
+      try {
+        expect((await restGet(live.id)).status).toBe(200)
+        const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
+        expect(failed(found.body), textOf(found.body)).toBe(false)
+        expect(wheres).toEqual([])
+        await restGet(live.id, await adminToken())
+        expect(wheres).toEqual(['case-studies'])
+      } finally {
+        payload.db.findOne = original
+      }
+    })
+
     it('no MCP output path carries the stamp or a user identity', async () => {
       const live = await liveStudy()
       expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
