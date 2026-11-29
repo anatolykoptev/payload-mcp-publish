@@ -606,6 +606,44 @@ describe('the publish lane over MCP', () => {
       expect(((await admin.json()) as { mcpTakedown?: Record<string, unknown> }).mcpTakedown).toMatchObject({ by: adminEmail })
     })
 
+    it('hides the stamp from an MCP read by the request marker alone, with a neutral strategy label', async () => {
+      const live = await liveStudy()
+      expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
+      await payload.update({ collection: 'case-studies', data: { _status: 'published' }, draft: false, id: live.id })
+      const stamp = await rawStampOf(live.id)
+      expect(stamp?.by).toBe(adminEmail)
+      renamedStrategy.label = 'local-jwt'
+      renamedStrategy.on = true
+      try {
+        const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
+        expect(failed(found.body), textOf(found.body)).toBe(false)
+        expect(textOf(found.body)).toContain(`"id":${live.id},`)
+        expect(textOf(found.body)).not.toContain('mcpTakedown')
+        expect(textOf(found.body)).not.toContain(adminEmail)
+      } finally {
+        renamedStrategy.on = false
+        renamedStrategy.label = 'api-key'
+      }
+      const admin = await restGet(live.id, await adminToken())
+      expect(((await admin.json()) as { mcpTakedown?: Record<string, unknown> }).mcpTakedown).toMatchObject({ by: adminEmail })
+    })
+
+    it('a non-draft PATCH with a null status over a live row takes it down and stamps it', async () => {
+      const live = await liveStudy()
+      const res = await REST_PATCH(config)(
+        new Request(`${ORIGIN}/api/case-studies/${live.id}?depth=0`, {
+          body: JSON.stringify({ _status: null }),
+          headers: { authorization: `JWT ${await adminToken()}`, 'content-type': 'application/json' },
+          method: 'PATCH',
+        }),
+        { params: Promise.resolve({ slug: ['case-studies', String(live.id)] }) },
+      )
+      const text = await res.clone().text()
+      expect(res.status, text).toBe(200)
+      expect((await status('case-studies', live.id, false))._status).not.toBe('published')
+      expect(await rawStampOf(live.id)).toMatchObject({ by: adminEmail, via: 'api' })
+    })
+
     it('keeps the stamp out of anonymous and MCP reads, shows it to an admin, and writes it for a writer who cannot read it', async () => {
       const live = await liveStudy()
       expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)

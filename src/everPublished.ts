@@ -74,9 +74,10 @@ export const recordEverPublished: CollectionBeforeChangeHook = async ({ collecti
   const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req, WRITE_SELECT)
   const publishedBefore = row?._status === 'published'
   // The status this write leaves: Payload sets `data._status` (a draft save, the admin Unpublish's all-locales path)
-  // before the collection hooks run, and an absent `_status` keeps the stored one. Residual: with localized `_status`
+  // before the collection hooks run, and an absent (undefined) `_status` keeps the stored one; an explicit null is written as null. Residual: with localized `_status`
   // (`resolveLocalizedStatus`, after this hook) the final status can differ; the lane's collections do not localize it.
-  const nextStatus = (data as { _status?: unknown })._status ?? row?._status
+  const sent = (data as { _status?: unknown })._status
+  const nextStatus = sent === undefined ? row?._status : sent
   const takesDown = publishedBefore && nextStatus !== 'published'
   return {
     ...data,
