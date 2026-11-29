@@ -709,23 +709,49 @@ describe('the publish lane over MCP', () => {
       expect(doc.mcpTakedown).toEqual(stamp)
     })
 
-    it('the admin read of one version shows the parent main-row stamp, and a list read does not crash', async () => {
+    /** Counts raw main-row selects of the stamp while `fn` runs. */
+    const countStampLookups = async (fn: () => Promise<unknown>) => {
+      const original = payload.db.findOne
+      let n = 0
+      payload.db.findOne = ((args: { select?: Record<string, unknown> }) => {
+        if (args.select && 'mcpTakedown' in args.select) n++
+        return original.call(payload.db, args as never)
+      }) as never
+      try {
+        await fn()
+      } finally {
+        payload.db.findOne = original
+      }
+      return n
+    }
+
+    it('the admin single-version read shows no stamp, though the stored snapshot carries the false draft-save one', async () => {
       const live = await liveStudy()
       await payload.update({ collection: 'case-studies', data: { title: 'Draft only' }, draft: true, id: live.id })
       const user = { collection: 'users', email: adminEmail, id: adminId } as never
       const versions = await payload.findVersions({ collection: 'case-studies', where: { parent: { equals: live.id } } })
-      for (const v of versions.docs) {
+      const snapshots = versions.docs.filter((v) => (v.version as { mcpTakedown?: RawStamp }).mcpTakedown?.at)
+      // #28: the draft save wrote a stamp into its version row; the main row has none.
+      expect(snapshots.length).toBeGreaterThan(0)
+      expect(await rawStampOf(live.id)).toEqual(NO_STAMP)
+      for (const v of snapshots) {
         const one = await payload.findVersionByID({ collection: 'case-studies', depth: 0, id: v.id, overrideAccess: false, user })
         expect((one.version as { mcpTakedown?: RawStamp }).mcpTakedown).toEqual(NO_STAMP)
       }
-      const list = await payload.find({
-        collection: 'case-studies',
-        draft: true,
-        overrideAccess: false,
-        user,
-        where: { id: { equals: live.id } },
+    })
+
+    it('a version-list read returns the stored snapshot and makes no stamp lookup', async () => {
+      const live = await liveStudy()
+      await payload.update({ collection: 'case-studies', data: { title: 'Draft only' }, draft: true, id: live.id })
+      const user = { collection: 'users', email: adminEmail, id: adminId } as never
+      let docs: { version: { mcpTakedown?: RawStamp } }[] = []
+      const lookups = await countStampLookups(async () => {
+        docs = (
+          await payload.findVersions({ collection: 'case-studies', overrideAccess: false, user, where: { parent: { equals: live.id } } })
+        ).docs as never
       })
-      expect(list.docs).toHaveLength(1)
+      expect(docs.some((v) => v.version.mcpTakedown?.at)).toBe(true)
+      expect(lookups).toBe(0)
     })
 
     it('an anonymous or MCP read pays no main-row query for the stamp', async () => {

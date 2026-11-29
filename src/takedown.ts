@@ -1,8 +1,7 @@
 import type { CollectionSlug, Field, FieldAccess, FieldHook, PayloadRequest } from 'payload'
-import { readMainRow } from './everPublished.js'
+import { readMainRow, TAKEDOWN } from './mainRow.js'
 
-/** The column group that records the last takedown. One name, used by the field, the hook, the readers and the wiring check. */
-export const TAKEDOWN = 'mcpTakedown'
+export { TAKEDOWN }
 
 /** Who took a document down, and when. `null` in every child means no stamp. */
 export type TakedownStamp = {
@@ -94,10 +93,11 @@ export const canReadTakedown: FieldAccess = ({ req }) => {
  * so without this gate every anonymous and MCP read would pay a main-row query for a value that access then deletes.
  * A list read (`findMany`) is left alone for the same reason: the admin edit view is a single-document read.
  *
- * A single read that carries no document id (the create form) gets an empty stamp. A single version read
- * (`findVersionByID`, the admin's version view) shows the main row's stamp of its parent, not the version's own. A
- * `findVersions` list is a `findMany` read and returns each version row's own stored stamp unchanged: for an admin that
- * can be the false draft-save stamp of #28, which this display does not fix.
+ * A single read that carries no document id gets an empty stamp, and so does a single version read
+ * (`findVersionByID`, the admin's version view): Payload hands the field hooks only `result.version`, which has no id,
+ * and a version snapshot's own stamp can be the false draft-save stamp of #28, so the version view shows none (the
+ * hook deliberately does not resolve `parent`). A `findVersions` list is a `findMany` read and returns each version
+ * row's stored snapshot stamp unchanged: for an admin that can be the false one, which this display does not fix.
  */
 const readFromMainRow: FieldHook = async ({ collection, data, findMany, req, value }) => {
   if (findMany || !collection) return value
