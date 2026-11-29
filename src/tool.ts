@@ -101,8 +101,9 @@ export const makePublishDraft = (o: PublishToolOptions) => async (args: Record<s
     const standing = await standingOf(payload, slug, id)
     if (standing === 'retired') {
       const stamp = await takedownOf(payload, slug, id)
-      const who = stamp ? ` (by ${stamp.by ?? 'unknown'} on ${stamp.at})` : ''
-      return refuse(`${name} was unpublished by the owner${who}; republish in the admin.`)
+      const day = stamp?.at?.match(/^(\d{4}-\d{2}-\d{2})T/)?.[1]
+      const when = day ? ` on ${day}` : ''
+      return refuse(`${name} was unpublished by the owner${when}; republish in the admin.`)
     }
   }
 

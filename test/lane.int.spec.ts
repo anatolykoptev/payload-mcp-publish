@@ -53,11 +53,14 @@ import makeConfig, { tightened } from './fixtures/config.js'
  *   the others still pass through the history fallback.
  * - src/wiring.ts the `recordEverPublished`, field and field-access checks: "refuses a listed collection that is not wired (no
  *   recordEverPublished / no field / field access)".
- * - src/everPublished.ts the takedown stamping branch removed: "stamps who took it down and when, and the publish refusal names them",
- *   the bulk, republish, read-access and writer-cannot-read cases.
+ * - src/everPublished.ts the takedown stamping branch removed: "stamps who took it down and when, and the publish refusal carries
+ *   only the date", the bulk, republish, read-access and writer-cannot-read cases.
  * - src/takedown.ts the read access made permissive: "keeps the stamp out of anonymous and MCP reads..."; the group access check:
  *   "refuses a listed collection that is not wired: no recordEverPublished...".
- * - src/diff.ts `mcpTakedown` out of `SYSTEM_KEYS`: "the dry run does not list or digest the stamp".
+ * - src/tool.ts the refusal including `stamp.by`, or the diff/update/find output passing the stamp through: "no MCP output path
+ *   carries the stamp or a user identity".
+ * - src/diff.ts `mcpTakedown` out of `SYSTEM_KEYS`: unit "leaves the ever-published flag out of the diff and the digest" and
+ *   integration "no MCP output path carries the stamp or a user identity".
  * - src/wiring.ts the `maxPerDoc` check: "refuses a listed collection with a capped version history".
  * - src/access.ts `hideOwnerUnpublishedFromMcp` returning `allowed`: "an MCP find does not list a document the owner took down".
  */
@@ -398,13 +401,22 @@ describe('the publish lane over MCP', () => {
     const adminToken = async (email = adminEmail) =>
       (await payload.login({ collection: 'users', data: { email, password: 'correct-horse-battery-staple' } })).token
     type RawStamp = { at?: null | string; by?: null | string; userCollection?: null | string; userId?: null | string; via?: null | string }
-    /** The raw main row's stamp, as the refusal and an admin read it. */
+    /** The raw main row's stamp, as an admin read it. */
     const rawStampOf = async (id: number | string): Promise<RawStamp | null> =>
       (
         (await payload.db.findOne({ collection: 'case-studies', where: { id: { equals: id } } })) as unknown as {
           mcpTakedown?: RawStamp
         } | null
       )?.mcpTakedown ?? null
+    const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    /** No MCP answer may carry the stamp, the actor name or email, or the actor's user id. */
+    const expectNoStampIdentity = (out: string, stamp: RawStamp | null) => {
+      if (stamp?.by) expect(out).not.toContain(stamp.by)
+      if (stamp?.userId) {
+        expect(out).not.toMatch(new RegExp(`userId["']?\\s*[:=]\\s*["']?${escapeRegExp(stamp.userId)}\\b`))
+      }
+      expect(out).not.toContain('mcpTakedown')
+    }
     const restGet = async (id: number | string, token?: string) =>
       REST_GET(config)(
         new Request(`${ORIGIN}/api/case-studies/${id}?depth=0`, {
@@ -450,7 +462,7 @@ describe('the publish lane over MCP', () => {
       await expectGuarded(live.id)
     })
 
-    it('stamps who took it down and when, and the publish refusal names them', async () => {
+    it('stamps who took it down and when, and the publish refusal carries only the date', async () => {
       const live = await liveStudy()
       const before = Date.now()
       const res = await adminUnpublish('case-studies', live.id)
@@ -464,7 +476,23 @@ describe('the publish lane over MCP', () => {
       expect(await takedownOf(payload, 'case-studies', live.id)).toMatchObject({ at: stamp?.at, by: adminEmail })
       const dry = await dryRun('case-studies', live.id)
       expect(failed(dry.body)).toBe(true)
-      expect(textOf(dry.body)).toContain(`(by ${adminEmail} on ${String(stamp?.at)})`)
+      const refusal = textOf(dry.body)
+      expect(refusal).toContain(`unpublished by the owner on ${String(stamp?.at).slice(0, 10)}; republish in the admin.`)
+      expectNoStampIdentity(refusal, stamp)
+    })
+
+    it('the refusal of a retired document with no stamp keeps the old text', async () => {
+      const id = await retired()
+      await payload.db.updateOne({
+        collection: 'case-studies',
+        data: { mcpTakedown: { at: null, by: null, userCollection: null, userId: null, via: null } },
+        id,
+      })
+      expect(await takedownOf(payload, 'case-studies', id)).toBeNull()
+      const { body } = await dryRun('case-studies', id)
+      expect(failed(body)).toBe(true)
+      expect(textOf(body)).toContain('was unpublished by the owner; republish in the admin.')
+      expect(textOf(body)).not.toContain('unpublished by the owner on ')
     })
 
     it('a bulk REST unpublish stamps every document it takes down', async () => {
@@ -557,12 +585,34 @@ describe('the publish lane over MCP', () => {
       expect(await rawStampOf(target.id)).toMatchObject({ by: 'writer@example.test', userId: String(userId), via: 'agent' })
     })
 
-    it('the dry run does not list or digest the stamp', async () => {
+    it('no MCP output path carries the stamp or a user identity', async () => {
       const live = await liveStudy()
-      await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'Draft with a server stamp' })
-      const { body } = await dryRun('case-studies', live.id)
-      expect(failed(body), textOf(body)).toBe(false)
-      expect(textOf(body)).not.toContain('mcpTakedown')
+      expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
+      const stamp = await rawStampOf(live.id)
+      expect(stamp?.by).toBe(adminEmail)
+
+      const retiredPublish = await dryRun('case-studies', live.id)
+      expect(failed(retiredPublish.body)).toBe(true)
+      expectNoStampIdentity(textOf(retiredPublish.body), stamp)
+      const retiredEdit = await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'An agent edits it' })
+      expectNoStampIdentity(textOf(retiredEdit.body) + (retiredEdit.body.error?.message ?? ''), stamp)
+
+      // Once the owner republishes it, the row still carries the stamp. Every later MCP answer must keep it out.
+      await payload.update({ collection: 'case-studies', data: { _status: 'published' }, draft: false, id: live.id })
+      expect(await rawStampOf(live.id)).toMatchObject({ by: adminEmail, userId: String(adminId) })
+      const edited = await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'Draft with a server stamp' })
+      expect(failed(edited.body), textOf(edited.body)).toBe(false)
+      expectNoStampIdentity(textOf(edited.body) + (edited.body.error?.message ?? ''), stamp)
+      const dry = await dryRun('case-studies', live.id)
+      expect(failed(dry.body), textOf(dry.body)).toBe(false)
+      expectNoStampIdentity(textOf(dry.body), stamp)
+      const found = await call(secrets.all, 'findCaseStudies', { limit: 100 })
+      expect(failed(found.body), textOf(found.body)).toBe(false)
+      expect(textOf(found.body)).toContain(`"id":${live.id},`)
+      expectNoStampIdentity(textOf(found.body), stamp)
+      const published = await publish({ collection: 'case-studies', digest: dry.digest, id: live.id })
+      expect(failed(published.body), textOf(published.body)).toBe(false)
+      expectNoStampIdentity(textOf(published.body), stamp)
     })
 
     it('a document that fails a validator added after it went live can still be taken down from the admin', async () => {
@@ -719,7 +769,7 @@ describe('the publish lane over MCP', () => {
       await payload.update({ collection: 'case-studies', data: { title: 'Retired, edited' }, draft: true, id })
       const { body } = await dryRun('case-studies', id)
       expect(failed(body)).toBe(true)
-      expect(textOf(body)).toMatch(/unpublished by the owner \(by .+ on .+\); republish in the admin/)
+      expect(textOf(body)).toMatch(/unpublished by the owner on \d{4}-\d{2}-\d{2}; republish in the admin/)
       expect(failed((await publish({ collection: 'case-studies', digest: 'a'.repeat(64), id })).body)).toBe(true)
       expect((await status('case-studies', id, false))._status).toBe('draft')
     })
