@@ -1,7 +1,7 @@
 import type { CollectionSlug, Field, Payload } from 'payload'
 import { EVER_PUBLISHED, recordEverPublished } from './everPublished.js'
 import { publishPin } from './pin.js'
-import { TAKEDOWN } from './takedown.js'
+import { canReadTakedown, TAKEDOWN } from './takedown.js'
 
 const localized = (fields: Field[] | undefined): boolean =>
   (fields ?? []).some((f) => {
@@ -56,8 +56,8 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   if (stamp.access?.create !== undefined || stamp.access?.update !== undefined) {
     return `${collection}: the \`${TAKEDOWN}\` field has create or update access; remove it. The hook writes the whole stamp for every writer.`
   }
-  if (typeof stamp.access?.read !== 'function') {
-    return `${collection} is not wired: use \`lane.takedownField()\`; its read access keeps the stamp out of public and MCP reads.`
+  if (stamp.access?.read !== canReadTakedown) {
+    return `${collection} is not wired: use \`lane.takedownField()\`; its exact read access keeps the stamp out of public and MCP reads.`
   }
   const max = (config.versions as { maxPerDoc?: number } | false | undefined) || undefined
   if (max?.maxPerDoc !== 0) {

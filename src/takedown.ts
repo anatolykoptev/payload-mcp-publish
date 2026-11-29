@@ -1,4 +1,4 @@
-import type { Field, PayloadRequest } from 'payload'
+import type { Field, FieldAccess, PayloadRequest } from 'payload'
 
 /** The column group that records the last takedown. One name, used by the field, the hook, the readers and the wiring check. */
 export const TAKEDOWN = 'mcpTakedown'
@@ -68,6 +68,17 @@ export const takedownFor = (req: PayloadRequest): TakedownStamp => {
 export const noTakedown = emptyStamp
 
 /**
+ * The stamp's one read policy: users of the admin auth collection, never MCP API keys. Exported as one named function so
+ * the wiring check can verify that a collection uses this exact policy, not merely some read callback.
+ */
+export const canReadTakedown: FieldAccess = ({ req }) =>
+  Boolean(
+    req.user &&
+      req.user.collection === req.payload.config.admin.user &&
+      (req.user as { _strategy?: unknown })._strategy !== 'mcp-api-key',
+  )
+
+/**
  * The hidden `mcpTakedown` group for every lane collection. Its children are written only by `recordEverPublished`.
  * Published documents are publicly readable, so the group's read access is limited to users of the admin auth collection
  * and excludes MCP API keys; there is deliberately no field-level create or update access to narrow the hook's write.
@@ -76,14 +87,7 @@ export const noTakedown = emptyStamp
 export const takedownField = (): Field => ({
   name: TAKEDOWN,
   type: 'group',
-  access: {
-    read: ({ req }) =>
-      Boolean(
-        req.user &&
-          req.user.collection === req.payload.config.admin.user &&
-          (req.user as { _strategy?: unknown })._strategy !== 'mcp-api-key',
-      ),
-  },
+  access: { read: canReadTakedown },
   admin: { hidden: true },
   fields: [
     { name: 'by', type: 'text' },

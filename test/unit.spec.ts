@@ -2,6 +2,7 @@ import type { CollectionConfig, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
+  canReadTakedown,
   contentDigest,
   diffSummary,
   everPublishedField,
@@ -355,9 +356,9 @@ describe('mcpTakedown', () => {
     expect(field.fields?.map((f) => f.name)).toEqual(['by', 'userCollection', 'userId', 'via', 'at'])
     expect(field.access?.create).toBeUndefined()
     expect(field.access?.update).toBeUndefined()
-    expect(typeof field.access?.read).toBe('function')
+    expect(field.access?.read).toBe(canReadTakedown)
     expect(takedownField()).not.toBe(takedownField())
-    const read = field.access?.read as (args: { req: unknown }) => boolean
+    const read = canReadTakedown as (args: { req: unknown }) => boolean
     const req = (user: unknown) => ({ payload: { config: { admin: { user: 'users' } } }, user })
     expect(read({ req: req({ _strategy: 'local-jwt', collection: 'users', id: 1 }) })).toBe(true)
     expect(read({ req: req({ _strategy: 'mcp-api-key', collection: 'users', id: 1 }) })).toBe(false)
