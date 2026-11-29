@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.1...v0.4.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **diff:** keep the ever-published flag out of the diff and the digest ([#21](https://github.com/anatolykoptev/payload-mcp-publish/issues/21)) ([0d30e93](https://github.com/anatolykoptev/payload-mcp-publish/commit/0d30e93871e2fdc05db69ca8d3b3f6074b37e56b))
+
 ## [0.4.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.0...v0.4.1) (2026-11-28)
 
 
