@@ -344,15 +344,28 @@ describe('mcpTakedown', () => {
     expect(Date.parse(String(stamp.at))).not.toBeNaN()
   })
 
-  it('the field is a hidden admin-read-only group with no create or update access, a fresh object each call', () => {
+  it('the field is a read-only admin sidebar group with no create or update access, a fresh object each call', () => {
     const field = takedownField() as unknown as {
       access?: Record<string, unknown>
-      admin?: { hidden?: boolean }
-      fields?: { name: string; type: string }[]
+      admin?: { condition?: unknown; position?: string; readOnly?: boolean }
+      fields?: { admin?: { hidden?: boolean }; name: string; type: string }[]
+      hooks?: { afterRead?: unknown[] }
+      label?: string
       name?: string
       type?: string
     }
-    expect(field).toMatchObject({ admin: { hidden: true }, name: 'mcpTakedown', type: 'group' })
+    expect(field).toMatchObject({
+      admin: { position: 'sidebar', readOnly: true },
+      label: 'Last takedown',
+      name: 'mcpTakedown',
+      type: 'group',
+    })
+    expect(field.hooks?.afterRead).toHaveLength(1)
+    expect(field.fields?.filter((f) => f.admin?.hidden).map((f) => f.name)).toEqual(['userCollection', 'userId'])
+    const cond = field.admin?.condition as (d: unknown) => boolean
+    expect(cond({ mcpTakedown: { at: '2026-01-01T00:00:00.000Z' } })).toBe(true)
+    expect(cond({ mcpTakedown: { at: null } })).toBe(false)
+    expect(cond(undefined)).toBe(false)
     expect(field.fields?.map((f) => f.name)).toEqual(['by', 'userCollection', 'userId', 'via', 'at'])
     expect(field.access?.create).toBeUndefined()
     expect(field.access?.update).toBeUndefined()
