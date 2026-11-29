@@ -73,9 +73,7 @@ export const noTakedown = emptyStamp
  */
 export const canReadTakedown: FieldAccess = ({ req }) =>
   Boolean(
-    req.user &&
-      req.user.collection === req.payload.config.admin.user &&
-      (req.user as { _strategy?: unknown })._strategy !== 'mcp-api-key',
+    req.user && req.user.collection === req.payload.config.admin.user && (req.user as { _strategy?: unknown })._strategy !== 'mcp-api-key',
   )
 
 /**

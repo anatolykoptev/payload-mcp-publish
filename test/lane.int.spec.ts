@@ -907,9 +907,9 @@ describe('the publish lane over MCP', () => {
         }),
       ).rejects.toThrow(/create or update access/)
       await expect(dry({ ...ok, fields: [everPublishedField(), { ...takedownField(), access: {} }] })).rejects.toThrow(/read access/)
-      await expect(
-        dry({ ...ok, fields: [everPublishedField(), { ...takedownField(), access: { read: () => true } }] }),
-      ).rejects.toThrow(/read access/)
+      await expect(dry({ ...ok, fields: [everPublishedField(), { ...takedownField(), access: { read: () => true } }] })).rejects.toThrow(
+        /read access/,
+      )
     })
 
     it('refuses a listed collection with a capped version history (maxPerDoc)', async () => {
