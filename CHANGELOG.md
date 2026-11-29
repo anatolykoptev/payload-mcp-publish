@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.2...v0.5.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* every lane collection must add lane.takedownField() to its fields. The migration for that field adds the mcpTakedown group columns to each collection's main table and _v versions table; do not backfill the stamp. publishDraft refuses a lane collection without the field.
+
+### Features
+
+* stamp who took a document down, and when, on its main row ([#23](https://github.com/anatolykoptev/payload-mcp-publish/issues/23)) ([c629b95](https://github.com/anatolykoptev/payload-mcp-publish/commit/c629b95d9ca1f75bdaa3d2e11208e2e7c5811ad0))
+
 ## [0.4.2](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.1...v0.4.2) (2026-11-29)
 
 
