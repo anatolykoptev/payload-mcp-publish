@@ -58,7 +58,7 @@ export const takedownOf = async (
   id: number | string,
   req?: PayloadRequest,
 ): Promise<TakedownStamp | null> => {
-  const row = await readMainRow(payload, collection, id, req)
+  const row = await readMainRow(payload, collection, id, req, { _status: true, [TAKEDOWN]: true })
   if (!row || row._status === 'published') return null
   const stamp = normalizeTakedown(row[TAKEDOWN])
   return hasTakedown(stamp) ? stamp : null
@@ -74,7 +74,7 @@ export const ownerUnpublishedIds = async (payload: Payload, collection: Collecti
     collection,
     limit: 0,
     pagination: false,
-    select: { [EVER_PUBLISHED]: true } as never,
+    select: { _status: true, [EVER_PUBLISHED]: true } as never,
     where: { _status: { not_equals: 'published' } },
   })
   if (!notLive.length) return []

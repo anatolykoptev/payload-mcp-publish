@@ -18,16 +18,23 @@ export const everPublishedField = (): Field => ({
 
 type Row = { _status?: unknown; [EVER_PUBLISHED]?: unknown; [TAKEDOWN]?: unknown }
 
-/** The raw main row: no read hooks, no access, no trash filter, same transaction (`req`). */
+const GUARD_SELECT = { _status: true, [EVER_PUBLISHED]: true } as const
+const WRITE_SELECT = { ...GUARD_SELECT, [TAKEDOWN]: true } as const
+
+/**
+ * The raw main row: no read hooks, no access, no trash filter, same transaction (`req`). The default read is the
+ * guard's status and flag only; a reader that needs the attribution columns passes its own select.
+ */
 export const readMainRow = async (
   payload: Payload,
   collection: CollectionSlug,
   id: number | string,
   req?: Partial<PayloadRequest>,
+  select: Record<string, true> = GUARD_SELECT,
 ): Promise<Row | null> =>
   (await payload.db.findOne({
     collection,
-    select: { _status: true, [EVER_PUBLISHED]: true, [TAKEDOWN]: true } as never,
+    select: select as never,
     where: { id: { equals: id } },
     ...(req ? { req } : {}),
   })) as unknown as Row | null
@@ -61,7 +68,7 @@ export const readMainRow = async (
 export const recordEverPublished: CollectionBeforeChangeHook = async ({ collection, data, operation, originalDoc, req }) => {
   if (operation === 'create') return { ...data, [EVER_PUBLISHED]: false, [TAKEDOWN]: noTakedown() }
   if (operation !== 'update' || originalDoc?.id === undefined || originalDoc?.id === null) return data
-  const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req)
+  const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req, WRITE_SELECT)
   const publishedBefore = row?._status === 'published'
   return {
     ...data,

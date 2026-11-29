@@ -98,7 +98,7 @@ A raw `payload.db.updateOne` that unpublishes bypasses the hook; that is out of 
 
 Accepted limits: history starts when this version is deployed — there is no backfill of past takedowns; there is one stamp per document, the last takedown, not an event list; under concurrent edits of the same document attribution is best effort.
 
-**Upgrading to 0.5.0.** Add `lane.takedownField()` to `fields` of every lane collection and generate a migration. The migration adds the group's columns to each collection's main table and `_v` versions table; do not backfill them. A lane collection without the field is refused by `publishDraft`.
+**Upgrading to 0.5.0.** Add `lane.takedownField()` to `fields` of every lane collection and generate a migration. The migration adds the group's columns to each collection's main table and `_v` versions table; do not backfill them. Apply the migration before the new app serves (the consumers' deploys run migrations before the app): the writer reads those columns when it carries a stamp forward. A lane collection without the field is refused by `publishDraft`.
 
 **Upgrading from 0.1.0 to 0.4.0.** Nothing from the 0.1.0 wiring is removed. Add `lane.everPublishedField()` to `fields`, add
 `lane.recordEverPublished` to `hooks.beforeChange`, set `maxPerDoc: 0`, and run `backfillEverPublished` from a migration. The

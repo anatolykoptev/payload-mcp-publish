@@ -7,8 +7,11 @@ import {
   everPublishedField,
   lexicalText,
   mcpPublishLane,
+  ownerUnpublishedIds,
   recordEverPublished,
+  standingOf,
   takedownField,
+  takedownOf,
 } from '../src/index.js'
 import { offByDefault } from '../src/lane.js'
 
@@ -173,6 +176,54 @@ describe('server-owned keys', () => {
   })
 })
 
+describe('owner-unpublished reads', () => {
+  it('standingOf selects only the main row status and the ever-published flag', async () => {
+    const lookups: Record<string, unknown>[] = []
+    const payload = {
+      db: {
+        findOne: async (q: Record<string, unknown>) => {
+          lookups.push(q)
+          return { _status: 'draft', mcpEverPublished: true }
+        },
+        findVersions: async () => ({ docs: [] }),
+      },
+    }
+    await expect(standingOf(payload as never, 'posts' as never, 5)).resolves.toBe('retired')
+    expect(lookups[0]?.select).toEqual({ _status: true, mcpEverPublished: true })
+  })
+
+  it('ownerUnpublishedIds selects only the main row status and the ever-published flag', async () => {
+    const lookups: Record<string, unknown>[] = []
+    const payload = {
+      db: {
+        find: async (q: Record<string, unknown>) => {
+          lookups.push(q)
+          return { docs: [] }
+        },
+      },
+    }
+    await expect(ownerUnpublishedIds(payload as never, 'posts' as never)).resolves.toEqual([])
+    expect(lookups[0]?.select).toEqual({ _status: true, mcpEverPublished: true })
+  })
+
+  it('takedownOf does its own select of the main row status and stamp', async () => {
+    const lookups: Record<string, unknown>[] = []
+    const payload = {
+      db: {
+        findOne: async (q: Record<string, unknown>) => {
+          lookups.push(q)
+          return {
+            _status: 'draft',
+            mcpTakedown: { at: '2026-01-02T03:04:05.000Z', by: 'admin@example.test' },
+          }
+        },
+      },
+    }
+    await expect(takedownOf(payload as never, 'posts' as never, 5)).resolves.toMatchObject({ by: 'admin@example.test' })
+    expect(lookups[0]?.select).toEqual({ _status: true, mcpTakedown: true })
+  })
+})
+
 describe('recordEverPublished', () => {
   /** `row` is what the raw main-row read returns; `lookups` records the adapter's findOne calls. */
   const run = async (
@@ -217,7 +268,7 @@ describe('recordEverPublished', () => {
     expect(out.mcpEverPublished).toBe(false)
   })
 
-  it('reads the main row raw by id, selecting status and flag only', async () => {
+  it('reads the main row raw by id, selecting status, flag and the stamp it carries forward', async () => {
     const { lookups } = await run('update', {}, { _status: 'published' })
     expect(lookups).toHaveLength(1)
     expect(lookups[0]).toMatchObject({
