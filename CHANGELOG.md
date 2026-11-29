@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.5.0...v0.5.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* stamp a takedown only on the write that takes a published row down ([#26](https://github.com/anatolykoptev/payload-mcp-publish/issues/26)) ([1027943](https://github.com/anatolykoptev/payload-mcp-publish/commit/10279430261fc6560acbf26e70b5b8b2376d8575))
+
 ## [0.5.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.4.2...v0.5.0) (2026-11-29)
 
 
