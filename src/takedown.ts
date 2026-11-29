@@ -76,7 +76,9 @@ export const noTakedown = emptyStamp
  */
 export const canReadTakedown: FieldAccess = ({ req }) => {
   if (!req.user || req.user.collection !== req.payload.config.admin.user) return false
-  if (req.payloadAPI === 'MCP') return false
+  // `'MCP'` joins `payloadAPI`'s type only through plugin-mcp's module augmentation, which this package's build does not
+  // import; compare as a string so the build type-checks without it.
+  if ((req.payloadAPI as string) === 'MCP') return false
   const strategy = (req.user as { _strategy?: unknown })._strategy
   return strategy !== 'mcp-api-key' && strategy !== 'api-key'
 }
