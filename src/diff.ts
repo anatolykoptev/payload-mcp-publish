@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { EVER_PUBLISHED } from './everPublished.js'
+import { TAKEDOWN } from './takedown.js'
 
 /**
  * What the owner reads before approving a publish, and the digest that binds the approval.
@@ -18,7 +19,7 @@ type Doc = Record<string, unknown>
  * ever-published flag is written by `recordEverPublished` from the main row, so a draft and the live version can differ on
  * it without any content change (a page first published after the flag shipped holds false live, true in its next draft).
  */
-const SYSTEM_KEYS = new Set(['_status', 'createdAt', 'id', 'updatedAt', EVER_PUBLISHED])
+const SYSTEM_KEYS = new Set(['_status', 'createdAt', 'id', 'updatedAt', EVER_PUBLISHED, TAKEDOWN])
 
 const isRecord = (v: unknown): v is Doc => !!v && typeof v === 'object' && !Array.isArray(v)
 

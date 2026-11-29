@@ -1,4 +1,5 @@
 import type { CollectionBeforeChangeHook, CollectionSlug, Field, Payload, PayloadRequest } from 'payload'
+import { normalizeTakedown, noTakedown, TAKEDOWN, takedownFor } from './takedown.js'
 
 /** The column the guard reads. One name, used by the field, the hook, the guard and the backfill. */
 export const EVER_PUBLISHED = 'mcpEverPublished'
@@ -15,18 +16,25 @@ export const everPublishedField = (): Field => ({
   defaultValue: false,
 })
 
-type Row = { _status?: unknown; [EVER_PUBLISHED]?: unknown }
+type Row = { _status?: unknown; [EVER_PUBLISHED]?: unknown; [TAKEDOWN]?: unknown }
 
-/** The raw main row: no read hooks, no access, no trash filter, same transaction (`req`). */
+const GUARD_SELECT = { _status: true, [EVER_PUBLISHED]: true } as const
+const WRITE_SELECT = { ...GUARD_SELECT, [TAKEDOWN]: true } as const
+
+/**
+ * The raw main row: no read hooks, no access, no trash filter, same transaction (`req`). The default read is the
+ * guard's status and flag only; a reader that needs the attribution columns passes its own select.
+ */
 export const readMainRow = async (
   payload: Payload,
   collection: CollectionSlug,
   id: number | string,
   req?: Partial<PayloadRequest>,
+  select: Record<string, true> = GUARD_SELECT,
 ): Promise<Row | null> =>
   (await payload.db.findOne({
     collection,
-    select: { _status: true, [EVER_PUBLISHED]: true } as never,
+    select: select as never,
     where: { id: { equals: id } },
     ...(req ? { req } : {}),
   })) as unknown as Row | null
@@ -58,10 +66,17 @@ export const readMainRow = async (
  * the version history.
  */
 export const recordEverPublished: CollectionBeforeChangeHook = async ({ collection, data, operation, originalDoc, req }) => {
-  if (operation === 'create') return { ...data, [EVER_PUBLISHED]: false }
+  if (operation === 'create') return { ...data, [EVER_PUBLISHED]: false, [TAKEDOWN]: noTakedown() }
   if (operation !== 'update' || originalDoc?.id === undefined || originalDoc?.id === null) return data
-  const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req)
-  return { ...data, [EVER_PUBLISHED]: row?.[EVER_PUBLISHED] === true || row?._status === 'published' }
+  const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req, WRITE_SELECT)
+  const publishedBefore = row?._status === 'published'
+  return {
+    ...data,
+    [EVER_PUBLISHED]: row?.[EVER_PUBLISHED] === true || publishedBefore,
+    // The stamp belongs to the write that takes a published row down. While the row is not published the
+    // previous stamp is carried forward whole, so a client cannot write or erase it.
+    [TAKEDOWN]: publishedBefore ? takedownFor(req) : normalizeTakedown(row?.[TAKEDOWN]),
+  }
 }
 
 const CHUNK = 500

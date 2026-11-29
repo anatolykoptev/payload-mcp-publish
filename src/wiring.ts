@@ -1,6 +1,7 @@
 import type { CollectionSlug, Field, Payload } from 'payload'
 import { EVER_PUBLISHED, recordEverPublished } from './everPublished.js'
 import { publishPin } from './pin.js'
+import { canReadTakedown, TAKEDOWN } from './takedown.js'
 
 const localized = (fields: Field[] | undefined): boolean =>
   (fields ?? []).some((f) => {
@@ -45,6 +46,18 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   }
   if (flag.access && Object.keys(flag.access).length) {
     return `${collection}: the \`${EVER_PUBLISHED}\` field has field-level access; remove it, or Payload drops the flag for some writers and the takedown goes unrecorded.`
+  }
+  const stamp = (config.fields as unknown as { access?: Record<string, unknown>; name?: string; type?: string }[]).find(
+    (f) => f.name === TAKEDOWN,
+  )
+  if (stamp?.type !== 'group') {
+    return `${collection} is not wired: add \`lane.takedownField()\` to its \`fields\` (a group named \`${TAKEDOWN}\`) and add its columns in the migration. Without it a takedown carries no attribution.`
+  }
+  if (stamp.access?.create !== undefined || stamp.access?.update !== undefined) {
+    return `${collection}: the \`${TAKEDOWN}\` field has create or update access; remove it. The hook writes the whole stamp for every writer.`
+  }
+  if (stamp.access?.read !== canReadTakedown) {
+    return `${collection} is not wired: use \`lane.takedownField()\`; its exact read access keeps the stamp out of public and MCP reads.`
   }
   const max = (config.versions as { maxPerDoc?: number } | false | undefined) || undefined
   if (max?.maxPerDoc !== 0) {

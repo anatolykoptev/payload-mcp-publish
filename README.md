@@ -24,10 +24,12 @@ No code change, no deploy.
   update of it is refused**, and `hideOwnerUnpublishedFromMcp` hides it from MCP reads. The owner republishes or edits it in the
   admin. The version history is not the record: Payload rewrites the latest version row in place on the admin's Unpublish, so a
   document published once can end up with no published row. The history is only the fallback for documents whose flag was never
-  backfilled, which is why the lane also requires `versions.maxPerDoc: 0`.
+  backfilled, which is why the lane also requires `versions.maxPerDoc: 0`. The same row write also carries a sticky
+  `mcpTakedown` stamp — who last took the document down (`by`, `userCollection`, `userId`, `via`) and when (`at`) — as evidence
+  for admins. The guard still reads only `mcpEverPublished`, and no MCP answer carries the stamp's actor or user id.
 - **An MCP write never publishes.** `publishPin` refuses any MCP create or update whose data says `_status: 'published'`,
   whatever the site's draft-only hook does, so the stock update tool is not a second publish path.
-- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin`, `lane.recordEverPublished` and the `mcpEverPublished` field (with no field-level access), an unlimited history (`versions.maxPerDoc: 0`), and refuses
+- **A half-wired lane refuses.** Each call checks that the collection has drafts and carries `lane.publishPin`, `lane.recordEverPublished`, the `mcpEverPublished` field (with no field-level access) and the admin-only `mcpTakedown` group, an unlimited history (`versions.maxPerDoc: 0`), and refuses
   a collection with localized fields on a localized site (the diff and digest would cover one locale of several).
 - **Only "not found" is "not found".** Access errors, TOTP refusals and database failures are reported as they are.
 - **An optional site gate** (a verification basis the owner must state, a required source, a freshness rule) runs on the dry
@@ -67,8 +69,12 @@ export const mcp = mcpPlugin({
 On every collection you listed, add the field and the hook:
 
 ```ts
-fields: [lane.everPublishedField() /* hidden checkbox `mcpEverPublished`; no field-level access */, /* your fields */],
-hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished] }, // recordEverPublished LAST: a later hook rebuilding `data` would drop the flag
+fields: [
+  lane.everPublishedField(), // hidden checkbox `mcpEverPublished`; no field-level access
+  lane.takedownField(), // hidden group `mcpTakedown`; readable only by admin users, never by MCP keys
+  /* your fields */
+],
+hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished] }, // recordEverPublished LAST: a later hook rebuilding `data` would drop the flag and the stamp
 versions: { drafts: true, maxPerDoc: 0 }, // unlimited history: the fallback for unflagged documents needs every version
 ```
 
@@ -87,6 +93,12 @@ export async function up({ payload, req }: MigrateUpArgs) {
 ```
 
 A raw `payload.db.updateOne` that unpublishes bypasses the hook; that is out of scope. `backfillEverPublished` is idempotent: it flags every document whose main row is published or that has a published version row.
+
+`recordEverPublished` also writes the whole `mcpTakedown` group in that same main-row write. When the pre-write main row was published it stamps the actor from the request (`by` is the user's email, else name; `via` is `agent-publish`, `agent`, `api`, `local` or `system`) and the time; when the row was already down it carries the prior stamp forward with explicit nulls, so a client cannot write or erase it. A draft save does not write the main row, so any stamp in its version row is ignored. The stamp is readable through Payload only for users of the admin auth collection and never for MCP API keys, because published documents are public. The retired-document refusal of `publishDraft` carries only the takedown date (`unpublished by the owner on YYYY-MM-DD; republish in the admin`), never the actor or a user id; without a stamp it keeps the undated refusal. The full stamp is server-side evidence through `takedownOf(payload, collection, id)`; an admin display is a later step.
+
+Accepted limits: history starts when this version is deployed — there is no backfill of past takedowns; there is one stamp per document, the last takedown, not an event list; under concurrent edits of the same document attribution is best effort.
+
+**Upgrading to 0.5.0.** Add `lane.takedownField()` to `fields` of every lane collection and generate a migration. The migration adds the group's columns to each collection's main table and `_v` versions table; do not backfill them. Apply the migration before the new app serves (the consumers' deploys run migrations before the app): the writer reads those columns when it carries a stamp forward. A lane collection without the field is refused by `publishDraft`.
 
 **Upgrading from 0.1.0 to 0.4.0.** Nothing from the 0.1.0 wiring is removed. Add `lane.everPublishedField()` to `fields`, add
 `lane.recordEverPublished` to `hooks.beforeChange`, set `maxPerDoc: 0`, and run `backfillEverPublished` from a migration. The

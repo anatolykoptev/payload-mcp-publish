@@ -1,5 +1,6 @@
 import type { CollectionSlug, Payload, PayloadRequest } from 'payload'
 import { EVER_PUBLISHED, readMainRow } from './everPublished.js'
+import { hasTakedown, normalizeTakedown, TAKEDOWN, type TakedownStamp } from './takedown.js'
 
 /**
  * Has the owner taken a document down? A document whose main row is not published is
@@ -48,6 +49,22 @@ export const standingOf = async (
 }
 
 /**
+ * The last takedown stamp of a document whose main row is not published, or `null` when there is none.
+ * The stamp carried on a live row means nothing while that row is published, so this reads it only for a down row.
+ */
+export const takedownOf = async (
+  payload: Payload,
+  collection: CollectionSlug,
+  id: number | string,
+  req?: PayloadRequest,
+): Promise<TakedownStamp | null> => {
+  const row = await readMainRow(payload, collection, id, req, { _status: true, [TAKEDOWN]: true })
+  if (!row || row._status === 'published') return null
+  const stamp = normalizeTakedown(row[TAKEDOWN])
+  return hasTakedown(stamp) ? stamp : null
+}
+
+/**
  * Ids of the documents of a collection that the owner took down (`retired`, see `Standing`).
  * One raw query for the not-published rows (flag included) and one for the versions of those without the flag.
  */
@@ -57,7 +74,7 @@ export const ownerUnpublishedIds = async (payload: Payload, collection: Collecti
     collection,
     limit: 0,
     pagination: false,
-    select: { [EVER_PUBLISHED]: true } as never,
+    select: { _status: true, [EVER_PUBLISHED]: true } as never,
     where: { _status: { not_equals: 'published' } },
   })
   if (!notLive.length) return []
