@@ -62,6 +62,9 @@ export const readMainRow = async (
  * The hook must be the last collection `beforeChange` hook: a later hook that rebuilds `data` would drop the flag
  * (`wiringProblem` refuses another order).
  *
+ * The takedown stamp is written only by the write that leaves a published row not published; any other write carries the
+ * previous stamp forward whole.
+ *
  * Documents taken down before the flag existed carry no flag: `backfillEverPublished` sets it once from the main rows and
  * the version history.
  */
@@ -70,12 +73,18 @@ export const recordEverPublished: CollectionBeforeChangeHook = async ({ collecti
   if (operation !== 'update' || originalDoc?.id === undefined || originalDoc?.id === null) return data
   const row = await readMainRow(req.payload, collection.slug as CollectionSlug, originalDoc.id as number | string, req, WRITE_SELECT)
   const publishedBefore = row?._status === 'published'
+  // The status this write leaves: Payload sets `data._status` (a draft save, the admin Unpublish's all-locales path)
+  // before the collection hooks run, and an absent `_status` keeps the stored one. Residual: with localized `_status`
+  // (`resolveLocalizedStatus`, after this hook) the final status can differ; the lane's collections do not localize it.
+  const nextStatus = (data as { _status?: unknown })._status ?? row?._status
+  const takesDown = publishedBefore && nextStatus !== 'published'
   return {
     ...data,
     [EVER_PUBLISHED]: row?.[EVER_PUBLISHED] === true || publishedBefore,
-    // The stamp belongs to the write that takes a published row down. While the row is not published the
-    // previous stamp is carried forward whole, so a client cannot write or erase it.
-    [TAKEDOWN]: publishedBefore ? takedownFor(req) : normalizeTakedown(row?.[TAKEDOWN]),
+    // The stamp belongs to the write that takes a published row down. Every other write carries the previous stamp
+    // forward whole, so a publish or a live edit over a published row neither stamps nor erases it, and a client
+    // cannot write or erase it.
+    [TAKEDOWN]: takesDown ? takedownFor(req) : normalizeTakedown(row?.[TAKEDOWN]),
   }
 }
 

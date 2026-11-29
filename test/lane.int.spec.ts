@@ -534,6 +534,37 @@ describe('the publish lane over MCP', () => {
       expect(Date.parse(String(second?.at))).toBeGreaterThanOrEqual(Date.parse(String(first?.at)))
     })
 
+    const NO_STAMP = { at: null, by: null, userCollection: null, userId: null, via: null }
+
+    it('a publish over a live document stamps no takedown: a live edit, and publishDraft over a pending draft', async () => {
+      const live = await liveStudy()
+      expect(await rawStampOf(live.id)).toEqual(NO_STAMP)
+      await payload.update({ collection: 'case-studies', data: { title: 'Live edit' }, draft: false, id: live.id })
+      expect((await status('case-studies', live.id, false))._status).toBe('published')
+      expect(await rawStampOf(live.id)).toEqual(NO_STAMP)
+      const edit = await call(secrets.all, 'updateCaseStudies', { id: live.id, title: 'Reviewed title' })
+      expect(failed(edit.body), textOf(edit.body)).toBe(false)
+      const { body, digest } = await dryRun('case-studies', live.id)
+      expect(failed(body), textOf(body)).toBe(false)
+      const done = await publish({ collection: 'case-studies', digest, id: live.id })
+      expect(failed(done.body), textOf(done.body)).toBe(false)
+      expect((await status('case-studies', live.id, false))._status).toBe('published')
+      expect(await rawStampOf(live.id)).toEqual(NO_STAMP)
+    })
+
+    it('a live edit after a republish keeps the stamp of the real takedown, by and at unchanged', async () => {
+      const live = await liveStudy()
+      expect((await adminUnpublish('case-studies', live.id)).status).toBe(200)
+      const stamp = await rawStampOf(live.id)
+      expect(stamp).toMatchObject({ by: adminEmail, userCollection: 'users', userId: String(adminId), via: 'api' })
+      expect(stamp?.at).toBeTruthy()
+      await payload.update({ collection: 'case-studies', data: { _status: 'published' }, draft: false, id: live.id })
+      expect(await rawStampOf(live.id)).toEqual(stamp)
+      await payload.update({ collection: 'case-studies', data: { title: 'Live edit' }, draft: false, id: live.id })
+      expect((await status('case-studies', live.id, false))._status).toBe('published')
+      expect(await rawStampOf(live.id)).toEqual(stamp)
+    })
+
     it('a client cannot set the stamp on create or update, through the Local API or the MCP update tool', async () => {
       const forged = { at: '1999-01-01T00:00:00.000Z', by: 'forged@example.test', userCollection: 'users', userId: '999', via: 'api' }
       const created = await payload.create({
