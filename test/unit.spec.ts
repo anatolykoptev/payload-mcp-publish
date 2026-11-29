@@ -1,7 +1,15 @@
 import type { CollectionConfig, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { contentDigest, diffSummary, everPublishedField, lexicalText, mcpPublishLane, recordEverPublished } from '../src/index.js'
+import {
+  contentDigest,
+  diffSummary,
+  everPublishedField,
+  lexicalText,
+  mcpPublishLane,
+  recordEverPublished,
+  takedownField,
+} from '../src/index.js'
 import { offByDefault } from '../src/lane.js'
 
 /**
@@ -157,8 +165,11 @@ describe('server-owned keys', () => {
     const live = { mcpEverPublished: false, title: 'Same' }
     const draft = { mcpEverPublished: true, title: 'Same' }
     expect(diffSummary(live, draft).join('\n')).not.toContain('mcpEverPublished')
+    const stamped = { ...draft, mcpTakedown: { at: '2026-01-01T00:00:00.000Z', by: 'admin@example.test' } }
+    expect(diffSummary(live, stamped).join('\n')).not.toContain('mcpTakedown')
     const bind = { collection: 'posts', gate: {}, id: 1 }
     expect(contentDigest(draft, live, bind)).toBe(contentDigest({ ...draft, mcpEverPublished: false }, live, bind))
+    expect(contentDigest(stamped, live, bind)).toBe(contentDigest(draft, live, bind))
   })
 })
 
@@ -211,14 +222,18 @@ describe('recordEverPublished', () => {
     expect(lookups).toHaveLength(1)
     expect(lookups[0]).toMatchObject({
       collection: 'posts',
-      select: { _status: true, mcpEverPublished: true },
+      select: { _status: true, mcpEverPublished: true, mcpTakedown: true },
       where: { id: { equals: 5 } },
     })
   })
 
   it('writes false on create, whatever was sent, without a lookup', async () => {
     const { lookups, out } = await run('create', { mcpEverPublished: true, title: 't' }, { _status: 'published' }, undefined)
-    expect(out).toEqual({ mcpEverPublished: false, title: 't' })
+    expect(out).toEqual({
+      mcpEverPublished: false,
+      mcpTakedown: { at: null, by: null, userCollection: null, userId: null, via: null },
+      title: 't',
+    })
     expect(lookups).toHaveLength(0)
   })
 
@@ -232,5 +247,70 @@ describe('recordEverPublished', () => {
     expect(f).toMatchObject({ admin: { hidden: true }, defaultValue: false, name: 'mcpEverPublished', type: 'checkbox' })
     expect(f.access).toBeUndefined()
     expect(everPublishedField()).not.toBe(everPublishedField())
+  })
+})
+
+describe('mcpTakedown', () => {
+  it('carries the raw row stamp on a row already down, and overwrites what a client sent', async () => {
+    const prior = { at: '2026-01-02T03:04:05.000Z', by: 'admin@example.test', userCollection: 'users', userId: '7', via: 'api' }
+    const lookups: Record<string, unknown>[] = []
+    const req = {
+      payload: {
+        db: {
+          findOne: async (q: Record<string, unknown>) => {
+            lookups.push(q)
+            return { _status: 'draft', mcpTakedown: prior }
+          },
+        },
+      },
+    }
+    const out = await (recordEverPublished as unknown as (a: unknown) => Promise<Record<string, unknown>>)({
+      collection: { slug: 'posts' },
+      data: { mcpTakedown: { at: '1999-01-01', by: 'forged' }, title: 't' },
+      operation: 'update',
+      originalDoc: { id: 5 },
+      req,
+    })
+    expect(out.mcpTakedown).toEqual(prior)
+    expect(lookups).toHaveLength(1)
+  })
+
+  it('stamps a write whose raw row was published, with explicit nulls when there is no user', async () => {
+    const req = { payload: { db: { findOne: async () => ({ _status: 'published' }) } }, context: {}, payloadAPI: 'local' }
+    const out = await (recordEverPublished as unknown as (a: unknown) => Promise<Record<string, unknown>>)({
+      collection: { slug: 'posts' },
+      data: { mcpTakedown: { at: '1999-01-01', by: 'forged' } },
+      operation: 'update',
+      originalDoc: { id: 5 },
+      req,
+    })
+    const stamp = out.mcpTakedown as Record<string, unknown>
+    expect(stamp.via).toBe('system')
+    expect(stamp.by).toBeNull()
+    expect(stamp.userCollection).toBeNull()
+    expect(stamp.userId).toBeNull()
+    expect(Date.parse(String(stamp.at))).not.toBeNaN()
+  })
+
+  it('the field is a hidden admin-read-only group with no create or update access, a fresh object each call', () => {
+    const field = takedownField() as unknown as {
+      access?: Record<string, unknown>
+      admin?: { hidden?: boolean }
+      fields?: { name: string; type: string }[]
+      name?: string
+      type?: string
+    }
+    expect(field).toMatchObject({ admin: { hidden: true }, name: 'mcpTakedown', type: 'group' })
+    expect(field.fields?.map((f) => f.name)).toEqual(['by', 'userCollection', 'userId', 'via', 'at'])
+    expect(field.access?.create).toBeUndefined()
+    expect(field.access?.update).toBeUndefined()
+    expect(typeof field.access?.read).toBe('function')
+    expect(takedownField()).not.toBe(takedownField())
+    const read = field.access?.read as (args: { req: unknown }) => boolean
+    const req = (user: unknown) => ({ payload: { config: { admin: { user: 'users' } } }, user })
+    expect(read({ req: req({ _strategy: 'local-jwt', collection: 'users', id: 1 }) })).toBe(true)
+    expect(read({ req: req({ _strategy: 'mcp-api-key', collection: 'users', id: 1 }) })).toBe(false)
+    expect(read({ req: req({ _strategy: 'local-jwt', collection: 'customers', id: 1 }) })).toBe(false)
+    expect(read({ req: req(null) })).toBe(false)
   })
 })

@@ -3,7 +3,7 @@ import { APIError, NotFound } from 'payload'
 import { z } from 'zod'
 import { camel } from './camel.js'
 import { contentDigest, diffSummary, isEmptyValue, mismatches } from './diff.js'
-import { standingOf } from './ownerUnpublished.js'
+import { standingOf, takedownOf } from './ownerUnpublished.js'
 import { wiringProblem } from './wiring.js'
 
 type Doc = Record<string, unknown>
@@ -99,7 +99,11 @@ export const makePublishDraft = (o: PublishToolOptions) => async (args: Record<s
   const live = liveRow?._status === 'published' ? liveRow : undefined
   if (!live) {
     const standing = await standingOf(payload, slug, id)
-    if (standing === 'retired') return refuse(`${name} was unpublished by the owner; republish in the admin.`)
+    if (standing === 'retired') {
+      const stamp = await takedownOf(payload, slug, id)
+      const who = stamp ? ` (by ${stamp.by ?? 'unknown'} on ${stamp.at})` : ''
+      return refuse(`${name} was unpublished by the owner${who}; republish in the admin.`)
+    }
   }
 
   const verdict = await o.gate?.check({ args, collection, draft: latest, live, req })

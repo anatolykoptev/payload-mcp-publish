@@ -73,6 +73,7 @@ const posts: CollectionConfig = {
   versions: { drafts: true, maxPerDoc: 0 },
   fields: [
     lane.everPublishedField(),
+    lane.takedownField(),
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
     { name: 'blurb', type: 'textarea' },
@@ -97,6 +98,7 @@ const caseStudies: CollectionConfig = {
   versions: { drafts: true, maxPerDoc: 0 },
   fields: [
     lane.everPublishedField(),
+    lane.takedownField(),
     { name: 'title', type: 'text', required: true },
     { name: 'slug', type: 'text' },
     { name: 'summary', type: 'textarea' },

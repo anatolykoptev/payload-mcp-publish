@@ -1,5 +1,6 @@
 import type { CollectionSlug, Payload, PayloadRequest } from 'payload'
 import { EVER_PUBLISHED, readMainRow } from './everPublished.js'
+import { hasTakedown, normalizeTakedown, TAKEDOWN, type TakedownStamp } from './takedown.js'
 
 /**
  * Has the owner taken a document down? A document whose main row is not published is
@@ -45,6 +46,22 @@ export const standingOf = async (
     ...(req ? { req } : {}),
   })
   return judge(docs.map(toVersion))
+}
+
+/**
+ * The last takedown stamp of a document whose main row is not published, or `null` when there is none.
+ * The stamp carried on a live row means nothing while that row is published, so this reads it only for a down row.
+ */
+export const takedownOf = async (
+  payload: Payload,
+  collection: CollectionSlug,
+  id: number | string,
+  req?: PayloadRequest,
+): Promise<TakedownStamp | null> => {
+  const row = await readMainRow(payload, collection, id, req)
+  if (!row || row._status === 'published') return null
+  const stamp = normalizeTakedown(row[TAKEDOWN])
+  return hasTakedown(stamp) ? stamp : null
 }
 
 /**

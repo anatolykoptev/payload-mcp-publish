@@ -2,6 +2,7 @@ import type { CollectionConfig, Field, PayloadRequest } from 'payload'
 import type { z } from 'zod'
 import { everPublishedField, recordEverPublished } from './everPublished.js'
 import { publishPin } from './pin.js'
+import { takedownField } from './takedown.js'
 import { makePublishDraft, type PublishToolOptions, publishDraftDescription, publishDraftParameters } from './tool.js'
 
 const RESERVED = new Set(['collection', 'digest', 'dryRun', 'id'])
@@ -25,6 +26,8 @@ export type PublishLane = {
   recordEverPublished: typeof recordEverPublished
   /** Call it in the `fields` of every listed collection: the hidden `mcpEverPublished` checkbox the hook writes. */
   everPublishedField: typeof everPublishedField
+  /** Call it in the `fields` of every listed collection: the hidden, admin-only `mcpTakedown` group the hook writes. */
+  takedownField: typeof takedownField
   /**
    * `overrideAuth` for `mcpPlugin`: stashes the key's resolved permissions on `req.context.mcpAccess`,
    * where the tool reads the key's own update boxes. Pass your own `overrideAuth` as `inner` to keep it.
@@ -79,6 +82,7 @@ export function mcpPublishLane(options: PublishLaneOptions): PublishLane {
     },
     publishPin,
     recordEverPublished,
+    takedownField,
     tool: {
       description: publishDraftDescription,
       handler: makePublishDraft(o),
