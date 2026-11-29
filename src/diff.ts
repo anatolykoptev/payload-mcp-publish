@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { EVER_PUBLISHED } from './everPublished.js'
 
 /**
  * What the owner reads before approving a publish, and the digest that binds the approval.
@@ -12,8 +13,12 @@ import { createHash } from 'node:crypto'
  */
 type Doc = Record<string, unknown>
 
-/** Keys the database owns; never part of a digest, a diff or the publishing write. */
-const SYSTEM_KEYS = new Set(['_status', 'createdAt', 'id', 'updatedAt'])
+/**
+ * Keys the database or the lane's own hooks own; never part of a digest, a diff or the publishing write. The
+ * ever-published flag is written by `recordEverPublished` from the main row, so a draft and the live version can differ on
+ * it without any content change (a page first published after the flag shipped holds false live, true in its next draft).
+ */
+const SYSTEM_KEYS = new Set(['_status', 'createdAt', 'id', 'updatedAt', EVER_PUBLISHED])
 
 const isRecord = (v: unknown): v is Doc => !!v && typeof v === 'object' && !Array.isArray(v)
 

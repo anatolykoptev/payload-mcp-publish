@@ -1,7 +1,7 @@
 import type { CollectionConfig, PayloadRequest } from 'payload'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { diffSummary, everPublishedField, lexicalText, mcpPublishLane, recordEverPublished } from '../src/index.js'
+import { contentDigest, diffSummary, everPublishedField, lexicalText, mcpPublishLane, recordEverPublished } from '../src/index.js'
 import { offByDefault } from '../src/lane.js'
 
 /**
@@ -149,6 +149,16 @@ describe('rich text rendering', () => {
     ).join('\n')
     expect(lines).toContain('\\"value\\":4')
     expect(lines).not.toContain('identical')
+  })
+})
+
+describe('server-owned keys', () => {
+  it('leaves the ever-published flag out of the diff and the digest', () => {
+    const live = { mcpEverPublished: false, title: 'Same' }
+    const draft = { mcpEverPublished: true, title: 'Same' }
+    expect(diffSummary(live, draft).join('\n')).not.toContain('mcpEverPublished')
+    const bind = { collection: 'posts', gate: {}, id: 1 }
+    expect(contentDigest(draft, live, bind)).toBe(contentDigest({ ...draft, mcpEverPublished: false }, live, bind))
   })
 })
 
