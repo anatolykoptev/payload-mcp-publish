@@ -1,5 +1,6 @@
 import type { CollectionSlug, Field, Payload } from 'payload'
 import { EVER_PUBLISHED, recordEverPublished } from './everPublished.js'
+import { publishPinGlobal } from './globalPin.js'
 import { publishPin } from './pin.js'
 import { canReadTakedown, TAKEDOWN } from './takedown.js'
 
@@ -65,6 +66,26 @@ export const wiringProblem = (payload: Payload, collection: string): string | un
   }
   if (payload.config.localization && localized(config.fields)) {
     return `${collection} has localized fields; the lane reviews one locale and would publish all of them. Publish it in the admin.`
+  }
+  return undefined
+}
+
+/**
+ * Why the lane cannot safely publish this global, or `undefined`. A global has no id and no takedown flag, so the checks
+ * are the shorter set: drafts, the pin, an unlimited history (`versions.max: 0`) and no localized fields.
+ */
+export const globalWiringProblem = (payload: Payload, slug: string): string | undefined => {
+  const config = payload.config.globals?.find((g) => g.slug === slug)
+  if (!config) return `\`${slug}\` is not a global of this site.`
+  if (!config.versions?.drafts) return `${slug} has no drafts (\`versions.drafts\`), so there is nothing to publish.`
+  const before = (config.hooks?.beforeChange ?? []) as unknown[]
+  if (!before.includes(publishPinGlobal)) {
+    return `${slug} is not wired: add \`lane.publishPinGlobal\` to its \`hooks.beforeChange\`. Nothing would pin the reviewed draft.`
+  }
+  const max = (config.versions as { max?: number }).max
+  if (max !== 0) return `${slug} keeps a capped version history (\`versions.max\` is ${String(max)}): set \`max: 0\`.`
+  if (payload.config.localization && localized(config.fields)) {
+    return `${slug} has localized fields; the lane reviews one locale and would publish all of them. Publish it in the admin.`
   }
   return undefined
 }

@@ -1,0 +1,94 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { mcpPlugin } from '@payloadcms/plugin-mcp'
+import { lexicalEditor } from '@payloadcms/richtext-lexical'
+import { buildConfig, type CollectionConfig, type GlobalConfig } from 'payload'
+import { mcpPublishLane } from '../../src/index.js'
+import { draftOnly } from './draftOnly.js'
+
+const dir = path.resolve(process.cwd(), 'test/.tmp')
+mkdirSync(dir, { recursive: true })
+
+/** A lane with one collection and one global, both schedulable, plus a collection that is not. */
+export const lane = mcpPublishLane({
+  collections: ['posts', 'fixed'],
+  globals: ['hub', 'capped'],
+  urlFor: (slug, doc) => `https://example.test/${slug}/${String(doc.slug ?? '')}`,
+})
+
+const readLatest = ({ req: { user } }: { req: { user?: unknown } }) => (user ? true : { _status: { equals: 'published' } })
+
+const posts: CollectionConfig = {
+  slug: 'posts',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPin, lane.scheduleLock, lane.recordEverPublished], beforeOperation: [draftOnly] },
+  versions: { drafts: { schedulePublish: true }, maxPerDoc: 0 },
+  fields: [
+    lane.everPublishedField(),
+    lane.takedownField(),
+    { name: 'title', type: 'text', required: true },
+    { name: 'slug', type: 'text' },
+    { name: 'blurb', type: 'textarea' },
+  ],
+}
+
+// In the lane, wired, but `schedulePublish` is off: it can be published from here, not scheduled.
+const fixed: CollectionConfig = {
+  slug: 'fixed',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished], beforeOperation: [draftOnly] },
+  versions: { drafts: true, maxPerDoc: 0 },
+  fields: [
+    lane.everPublishedField(),
+    lane.takedownField(),
+    { name: 'title', type: 'text', required: true },
+    { name: 'slug', type: 'text' },
+  ],
+}
+
+const hub: GlobalConfig = {
+  slug: 'hub',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPinGlobal, lane.scheduleLockGlobal('hub')] },
+  versions: { drafts: { schedulePublish: true }, max: 0 },
+  fields: [
+    { name: 'title', type: 'text', required: true },
+    { name: 'answer', type: 'textarea' },
+  ],
+}
+
+// In the lane's global list but keeps only 5 versions: the history is the owner-unpublished record, so it is refused.
+const capped: GlobalConfig = {
+  slug: 'capped',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPinGlobal] },
+  versions: { drafts: true, max: 5 },
+  fields: [{ name: 'title', type: 'text' }],
+}
+
+export default (name: string) =>
+  buildConfig({
+    secret: 'test-secret',
+    serverURL: 'http://localhost:3000',
+    collections: [{ slug: 'users', auth: true, fields: [] }, posts, fixed],
+    globals: [hub, capped],
+    db: sqliteAdapter({ client: { url: `file:${path.join(dir, `${name}.db`)}` } }),
+    editor: lexicalEditor(),
+    jobs: { autoRun: [], tasks: [] },
+    plugins: [
+      mcpPlugin({
+        collections: {
+          posts: { enabled: { create: true, find: true, update: true } },
+          fixed: { enabled: { create: true, find: true, update: true } },
+        },
+        globals: {
+          hub: { enabled: { find: true, update: true } },
+          capped: { enabled: { find: true, update: true } },
+        },
+        overrideAuth: lane.overrideAuth(),
+        overrideApiKeyCollection: (collection) => lane.offByDefault(collection),
+        mcp: { tools: [lane.tool, lane.scheduleTool] },
+      }),
+    ],
+  })

@@ -1,11 +1,21 @@
 import type { CollectionConfig, Field, PayloadRequest } from 'payload'
 import type { z } from 'zod'
 import { everPublishedField, recordEverPublished } from './everPublished.js'
+import { publishPinGlobal } from './globalPin.js'
 import { publishPin } from './pin.js'
+import { scheduleLock, scheduleLockGlobal } from './schedule.js'
 import { takedownField } from './takedown.js'
-import { makePublishDraft, type PublishToolOptions, publishDraftDescription, publishDraftParameters } from './tool.js'
+import {
+  makePublishDraft,
+  makeScheduleDraft,
+  type PublishToolOptions,
+  publishDraftDescription,
+  publishDraftParameters,
+  scheduleDraftDescription,
+  scheduleDraftParameters,
+} from './tool.js'
 
-const RESERVED = new Set(['collection', 'digest', 'dryRun', 'id'])
+const RESERVED = new Set(['collection', 'digest', 'dryRun', 'global', 'id', 'publishAt'])
 
 export type PublishLaneOptions = PublishToolOptions
 
@@ -17,9 +27,20 @@ export type PublishDraftTool = {
   parameters: z.ZodRawShape
 }
 
+/** The `scheduleDraft` tool, same shape. */
+export type ScheduleDraftTool = Omit<PublishDraftTool, 'name'> & { name: 'scheduleDraft' }
+
 export type PublishLane = {
   /** Add this to `mcp.tools`. */
   tool: PublishDraftTool
+  /** Add this to `mcp.tools` to let a key schedule a reviewed draft (`scheduleDraft`); needs `versions.drafts.schedulePublish` and a `scheduleLock` on the target. */
+  scheduleTool: ScheduleDraftTool
+  /** Add this to `hooks.beforeChange` of every listed global. */
+  publishPinGlobal: typeof publishPinGlobal
+  /** Add this to `hooks.beforeChange` of every collection that can be scheduled: refuses MCP writes while a publish is queued. */
+  scheduleLock: typeof scheduleLock
+  /** The same lock for a global: `scheduleLockGlobal('slug')` in its `hooks.beforeChange`. */
+  scheduleLockGlobal: typeof scheduleLockGlobal
   /** Add this to `hooks.beforeChange` of every listed collection. */
   publishPin: typeof publishPin
   /** Add this to `hooks.beforeChange` of every listed collection: records in the takedown's own row write that a document was published. */
@@ -67,12 +88,13 @@ export const offByDefault = (collection: CollectionConfig, names: ReadonlySet<st
 export function mcpPublishLane(options: PublishLaneOptions): PublishLane {
   if (!options.collections.length) throw new Error('mcpPublishLane: `collections` must list at least one collection.')
   const collections = [...new Set(options.collections)]
+  const globals = [...new Set(options.globals ?? [])]
   const taken = Object.keys(options.gate?.parameters ?? {}).filter((k) => RESERVED.has(k))
   if (taken.length) throw new Error(`mcpPublishLane: gate parameters may not reuse the tool's own names (${taken.join(', ')}).`)
-  const o = { ...options, collections }
+  const o = { ...options, collections, globals }
   return {
     everPublishedField,
-    offByDefault: (collection, more = []) => offByDefault(collection, new Set(['publishDraft', ...more])),
+    offByDefault: (collection, more = []) => offByDefault(collection, new Set(['publishDraft', 'scheduleDraft', ...more])),
     overrideAuth: (inner) => async (req, getDefault) => {
       // What the plugin uses is what this returns, so that is what the tool must read: a site's own override may narrow it.
       const resolved = await (inner ? inner(req, getDefault) : getDefault())
@@ -81,7 +103,16 @@ export function mcpPublishLane(options: PublishLaneOptions): PublishLane {
       return resolved
     },
     publishPin,
+    publishPinGlobal,
     recordEverPublished,
+    scheduleLock,
+    scheduleLockGlobal,
+    scheduleTool: {
+      description: scheduleDraftDescription,
+      handler: makeScheduleDraft(o),
+      name: 'scheduleDraft',
+      parameters: scheduleDraftParameters(o),
+    },
     takedownField,
     tool: {
       description: publishDraftDescription,
