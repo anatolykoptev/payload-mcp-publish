@@ -3,7 +3,7 @@ import { APIError, NotFound } from 'payload'
 import { z } from 'zod'
 import { camel } from './camel.js'
 import { contentDigest, diffSummary, isEmptyValue, mismatches } from './diff.js'
-import { standingOf, takedownOf } from './ownerUnpublished.js'
+import { globalRetired, standingOf, takedownOf } from './ownerUnpublished.js'
 import { findPendingSchedule, SCHEDULE_TASK, type ScheduleTarget } from './schedule.js'
 import { globalWiringProblem, wiringProblem } from './wiring.js'
 
@@ -122,6 +122,8 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
   }
   const latest = await read(true)
   if (!latest) return refuse(`${slug} #${String(id)} not found.`)
+  // An unsaved global reads back as an empty document, not as NotFound: there is no draft to review.
+  if (isGlobal && latest.updatedAt === undefined) return refuse(`global ${slug} has no saved draft yet.`)
   const name = isGlobal ? `global ${slug}` : `${slug}/${String(latest.slug ?? id)}`
 
   if (latest._status === 'published') return refuse(`${name} has no pending draft: the live version is the latest.`)
@@ -133,15 +135,7 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
   const live = liveRow?._status === 'published' ? liveRow : undefined
   if (!live) {
     if (isGlobal) {
-      const history = await payload.findGlobalVersions({
-        depth: 0,
-        limit: 1,
-        overrideAccess: true,
-        pagination: false,
-        slug: slug as GlobalSlug,
-        where: { 'version._status': { equals: 'published' } },
-      })
-      if (history.docs.length > 0) return refuse(`${name} was unpublished by the owner; republish it in the admin.`)
+      if (await globalRetired(payload, slug)) return refuse(`${name} was unpublished by the owner; republish it in the admin.`)
     } else {
       const standing = await standingOf(payload, slug as CollectionSlug, id as number | string)
       if (standing === 'retired') {
@@ -165,7 +159,9 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
 
   const bindId = isGlobal ? slug : (id as number | string)
   const bindCollection = isGlobal ? `global:${slug}` : slug
-  const target: ScheduleTarget = isGlobal ? { global: slug } : { id: id as number | string, slug }
+  // The id as the database stores it, not as the caller spelled it ("01" reads the same document as 1): the
+  // schedule lock compares against this.
+  const target: ScheduleTarget = isGlobal ? { global: slug } : { id: (latest.id ?? id) as number | string, slug }
   return {
     digestOf: (bind) =>
       contentDigest(latest, live, {
@@ -263,7 +259,9 @@ export const makeScheduleDraft = (o: PublishToolOptions) => async (args: Record<
   const digest = typeof args.digest === 'string' ? args.digest : ''
   if (!req.user) return refuse('Not authenticated.')
 
-  const publishAt = typeof args.publishAt === 'string' ? Date.parse(args.publishAt) : Number.NaN
+  // An offset is required: without one Date.parse reads the server's timezone, not the owner's.
+  const publishAt =
+    typeof args.publishAt === 'string' && /(Z|[+-]\d{2}:?\d{2})$/i.test(args.publishAt.trim()) ? Date.parse(args.publishAt) : Number.NaN
   if (Number.isNaN(publishAt)) return refuse('`publishAt` must be an ISO 8601 date-time with an offset, e.g. 2026-12-11T09:00:00-08:00.')
   const ahead = publishAt - Date.now()
   if (ahead < MIN_AHEAD_MS) return refuse('`publishAt` must be at least a minute in the future; to publish now use `publishDraft`.')
@@ -283,6 +281,13 @@ export const makeScheduleDraft = (o: PublishToolOptions) => async (args: Record<
     return refuse(
       `${p.name} cannot be scheduled: its \`versions.drafts.schedulePublish\` is off. Publish it now or schedule it in the admin.`,
     )
+  }
+  // The job publishes later on this user's behalf: refuse now if the collection's own update access says no, rather
+  // than lock the draft for a job that fails at fire time.
+  const updateAccess = (config?.access as { update?: (args: unknown) => unknown } | undefined)?.update
+  if (updateAccess) {
+    const allowed = await updateAccess({ ...('id' in p.target ? { id: p.target.id } : {}), req })
+    if (allowed === false) return refuse(`This key's user may not update ${p.name}, so it cannot schedule its publish.`)
   }
   const pending = await findPendingSchedule(payload, p.target, req)
   if (pending) {
@@ -317,6 +322,7 @@ export const makeScheduleDraft = (o: PublishToolOptions) => async (args: Record<
   await payload.jobs.queue({
     input: {
       ...('global' in p.target ? { global: p.slug } : { doc: { relationTo: p.slug, value: String(p.target.id) } }),
+      mcp: true, // lets the job's own write refuse to put back a page the owner takes down meanwhile (`assertNotRetired`)
       type: 'publish',
       user: { relationTo: userCollection, value: user.id },
     } as never,

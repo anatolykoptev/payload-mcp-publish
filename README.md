@@ -161,7 +161,10 @@ stated basis) is saved to the draft before the job is queued, so a site that che
 The job publishes the latest draft when it fires, so a change after the owner approved would go live unreviewed. Put
 `lane.scheduleLock` (or `lane.scheduleLockGlobal('slug')`) in `hooks.beforeChange` of every schedulable target: an MCP write to a
 document with a pending job is refused until the owner cancels the schedule in the admin. A second schedule for the same target is
-refused. Payload's own schedule job runs the update under the scheduling user's access and flushes caches in the update's own
+refused. `publishAt` needs an offset (`2026-12-11T09:00:00-08:00`), the key's user must pass the collection's own `update` access
+(the job publishes on their behalf), and a global with no saved draft cannot be scheduled. If the owner takes the page down
+after the agent scheduled it, the job's write is refused (409) instead of putting it back up; a schedule the owner made in the
+admin may relaunch a page the owner took down. Payload's own schedule job runs the update under the scheduling user's access and flushes caches in the update's own
 request scope; a site with a TOTP gate or a Next cache should check both (the job has no session).
 
 ### Hide retired documents from MCP reads

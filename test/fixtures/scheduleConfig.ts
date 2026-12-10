@@ -12,8 +12,8 @@ mkdirSync(dir, { recursive: true })
 
 /** A lane with one collection and one global, both schedulable, plus a collection that is not. */
 export const lane = mcpPublishLane({
-  collections: ['posts', 'fixed'],
-  globals: ['hub', 'capped'],
+  collections: ['posts', 'fixed', 'denied'],
+  globals: ['hub', 'capped', 'fresh'],
   urlFor: (slug, doc) => `https://example.test/${slug}/${String(doc.slug ?? '')}`,
 })
 
@@ -47,6 +47,20 @@ const fixed: CollectionConfig = {
   ],
 }
 
+// Schedulable, but the collection's own update access says no to everyone: a schedule would only lock the draft.
+const denied: CollectionConfig = {
+  slug: 'denied',
+  access: { read: readLatest, update: () => false },
+  hooks: { beforeChange: [lane.publishPin, lane.scheduleLock, lane.recordEverPublished], beforeOperation: [draftOnly] },
+  versions: { drafts: { schedulePublish: true }, maxPerDoc: 0 },
+  fields: [
+    lane.everPublishedField(),
+    lane.takedownField(),
+    { name: 'title', type: 'text', required: true },
+    { name: 'slug', type: 'text' },
+  ],
+}
+
 const hub: GlobalConfig = {
   slug: 'hub',
   access: { read: readLatest },
@@ -56,6 +70,15 @@ const hub: GlobalConfig = {
     { name: 'title', type: 'text', required: true },
     { name: 'answer', type: 'textarea' },
   ],
+}
+
+// Wired like `hub`, never written: an unsaved global reads back as an empty document.
+const fresh: GlobalConfig = {
+  slug: 'fresh',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPinGlobal, lane.scheduleLockGlobal('fresh')] },
+  versions: { drafts: { schedulePublish: true }, max: 0 },
+  fields: [{ name: 'title', type: 'text' }],
 }
 
 // In the lane's global list but keeps only 5 versions: the history is the owner-unpublished record, so it is refused.
@@ -71,8 +94,8 @@ export default (name: string) =>
   buildConfig({
     secret: 'test-secret',
     serverURL: 'http://localhost:3000',
-    collections: [{ slug: 'users', auth: true, fields: [] }, posts, fixed],
-    globals: [hub, capped],
+    collections: [{ slug: 'users', auth: true, fields: [] }, posts, fixed, denied],
+    globals: [hub, capped, fresh],
     db: sqliteAdapter({ client: { url: `file:${path.join(dir, `${name}.db`)}` } }),
     editor: lexicalEditor(),
     jobs: { autoRun: [], tasks: [] },
@@ -81,10 +104,12 @@ export default (name: string) =>
         collections: {
           posts: { enabled: { create: true, find: true, update: true } },
           fixed: { enabled: { create: true, find: true, update: true } },
+          denied: { enabled: { create: true, find: true, update: true } },
         },
         globals: {
           hub: { enabled: { find: true, update: true } },
           capped: { enabled: { find: true, update: true } },
+          fresh: { enabled: { find: true, update: true } },
         },
         overrideAuth: lane.overrideAuth(),
         overrideApiKeyCollection: (collection) => lane.offByDefault(collection),

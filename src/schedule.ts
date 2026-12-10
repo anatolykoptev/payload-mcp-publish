@@ -1,5 +1,6 @@
 import type { CollectionBeforeChangeHook, CollectionSlug, GlobalBeforeChangeHook, Payload, PayloadRequest } from 'payload'
 import { APIError } from 'payload'
+import { globalRetired, standingOf } from './ownerUnpublished.js'
 
 /** The task Payload registers for a document or global with `versions.drafts.schedulePublish`. */
 export const SCHEDULE_TASK = 'schedulePublish'
@@ -46,6 +47,43 @@ const lockedMessage = (pending: PendingSchedule) =>
   `A publish is scheduled${pending.publishAt ? ` for ${pending.publishAt}` : ''}. The owner approved the draft as it stands, ` +
   'and the job publishes the latest draft when it fires, so it cannot be changed over MCP now. Cancel the schedule in the admin, then edit.'
 
+/**
+ * The job's own write must not put back a page the owner took down after the agent scheduled it. A job queued by
+ * `scheduleDraft` carries `input.mcp`; while it runs (claimed), a publish of its target that finds the target
+ * owner-unpublished is refused, so the job fails instead of republishing. A schedule the owner made in the admin
+ * carries no flag: the owner may schedule a relaunch of a page they took down.
+ */
+const assertNotRetired = async (
+  req: PayloadRequest,
+  target: ScheduleTarget,
+  data: Record<string, unknown> | undefined,
+  original: Record<string, unknown> | undefined,
+): Promise<void> => {
+  if ((req.payloadAPI as string) === 'MCP' || data?._status !== 'published' || original?._status === 'published') return
+  const { docs } = await req.payload.db.find({
+    collection: 'payload-jobs' as CollectionSlug,
+    limit: 1,
+    pagination: false,
+    req,
+    where: {
+      and: [pendingScheduleWhere(target), { processing: { equals: true } }, { 'input.mcp': { equals: true } }],
+    } as never,
+  })
+  if (docs.length === 0) return
+  const retired =
+    'global' in target
+      ? await globalRetired(req.payload, target.global)
+      : (await standingOf(req.payload, target.slug as CollectionSlug, target.id, req)) === 'retired'
+  if (retired) {
+    throw new APIError(
+      'The owner took this down after it was scheduled; it is not republished by the schedule. Republish it in the admin.',
+      409,
+      undefined,
+      true,
+    )
+  }
+}
+
 const assertUnlocked = async (req: PayloadRequest, target: ScheduleTarget): Promise<void> => {
   if ((req.payloadAPI as string) !== 'MCP') return
   const pending = await findPendingSchedule(req.payload, target, req)
@@ -59,7 +97,9 @@ const assertUnlocked = async (req: PayloadRequest, target: ScheduleTarget): Prom
  */
 export const scheduleLock: CollectionBeforeChangeHook = async ({ collection, data, operation, originalDoc, req }) => {
   if (operation === 'update' && originalDoc?.id !== undefined && originalDoc?.id !== null) {
-    await assertUnlocked(req, { id: originalDoc.id as number | string, slug: collection.slug })
+    const target = { id: originalDoc.id as number | string, slug: collection.slug }
+    await assertUnlocked(req, target)
+    await assertNotRetired(req, target, data, originalDoc)
   }
   return data
 }
@@ -67,7 +107,8 @@ export const scheduleLock: CollectionBeforeChangeHook = async ({ collection, dat
 /** The same lock for a global. */
 export const scheduleLockGlobal =
   (slug: string): GlobalBeforeChangeHook =>
-  async ({ data, req }) => {
+  async ({ data, originalDoc, req }) => {
     await assertUnlocked(req, { global: slug })
+    await assertNotRetired(req, { global: slug }, data, originalDoc)
     return data
   }

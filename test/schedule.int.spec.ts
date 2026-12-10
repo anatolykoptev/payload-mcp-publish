@@ -116,7 +116,9 @@ describe('globals and scheduling over MCP', () => {
       })
     await key(secrets.all, 'all', {
       capped: { find: true, update: true },
+      denied: { create: true, find: true, update: true },
       fixed: { create: true, find: true, update: true },
+      fresh: { find: true, update: true },
       hub: { find: true, update: true },
       posts: { create: true, find: true, update: true },
       'payload-mcp-tool': { publishDraft: true, scheduleDraft: true },
@@ -283,6 +285,75 @@ describe('globals and scheduling over MCP', () => {
       })
       const blocked = await call(secrets.all, 'updatePosts', { id, title: 'Slipped in mid-run' })
       expect(textOf(blocked)).toMatch(/publish is scheduled/)
+      await clearJobs()
+    })
+
+    it('an unsaved global has no draft to schedule or publish', async () => {
+      const dry = await schedule({ dryRun: true, global: 'fresh', publishAt: inHours(24) })
+      expect(failed(dry)).toBe(true)
+      expect(textOf(dry)).toMatch(/no saved draft/)
+    })
+
+    it('a time without an offset is refused: it would be read in the server timezone', async () => {
+      const id = await pendingPost()
+      const dry = await schedule({ collection: 'posts', dryRun: true, id, publishAt: '2030-01-01T09:00:00' })
+      expect(failed(dry)).toBe(true)
+      expect(textOf(dry)).toMatch(/offset/)
+    })
+
+    it("refuses when the collection's own update access says no, instead of locking a draft for a job that fails", async () => {
+      const live = await payload.create({
+        collection: 'denied',
+        data: { _status: 'published', slug: uniq('d'), title: 'Live' } as never,
+        draft: false,
+        overrideAccess: true,
+      })
+      await payload.update({ collection: 'denied', data: { title: 'Newer' }, draft: true, id: live.id, overrideAccess: true })
+      const dry = await schedule({ collection: 'denied', dryRun: true, id: live.id, publishAt: inHours(24) })
+      expect(failed(dry)).toBe(true)
+      expect(textOf(dry)).toMatch(/may not update/)
+    })
+
+    it('the lock holds when the id is spelled differently from how it is stored', async () => {
+      await clearJobs()
+      const id = await pendingPost()
+      const at = inHours(24)
+      const spelled = `0${String(id)}`
+      const dry = await schedule({ collection: 'posts', dryRun: true, id: spelled, publishAt: at })
+      await schedule({ collection: 'posts', digest: digestOf(dry), id: spelled, publishAt: at })
+      expect(await jobs()).toHaveLength(1)
+      const blocked = await call(secrets.all, 'updatePosts', { id, title: 'Slipped in' })
+      expect(textOf(blocked)).toMatch(/publish is scheduled/)
+    })
+
+    it('a page the owner takes down after an agent scheduled it is not put back up by the job', async () => {
+      await clearJobs()
+      const id = await pendingPost()
+      const at = inHours(24)
+      const dry = await schedule({ collection: 'posts', dryRun: true, id, publishAt: at })
+      await schedule({ collection: 'posts', digest: digestOf(dry), id, publishAt: at })
+      await payload.update({ collection: 'posts', data: { _status: 'draft' }, id }) // the owner's takedown
+      await payload.update({
+        collection: 'payload-jobs',
+        data: { waitUntil: new Date(Date.now() - 1000).toISOString() } as never,
+        where: { taskSlug: { equals: 'schedulePublish' } },
+      })
+      await payload.jobs.run({ queue: 'default' })
+      expect((await payload.findByID({ collection: 'posts', depth: 0, draft: false, id }))._status).toBe('draft')
+      await clearJobs()
+    })
+
+    it('an owner-made schedule (admin) may relaunch a page the owner took down', async () => {
+      await clearJobs()
+      const id = await pendingPost()
+      await payload.update({ collection: 'posts', data: { _status: 'draft' }, id })
+      await payload.jobs.queue({
+        input: { doc: { relationTo: 'posts', value: String(id) }, type: 'publish', user: { relationTo: 'users', value: userId } } as never,
+        task: 'schedulePublish',
+        waitUntil: new Date(Date.now() - 1000),
+      })
+      await payload.jobs.run({ queue: 'default' })
+      expect((await payload.findByID({ collection: 'posts', depth: 0, draft: false, id }))._status).toBe('published')
       await clearJobs()
     })
 
