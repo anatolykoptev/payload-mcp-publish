@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### Features
+
+* publish and schedule globals; scheduleDraft tool and the MCP schedule lock ([#32](https://github.com/anatolykoptev/payload-mcp-publish/issues/32)) ([ef6296f](https://github.com/anatolykoptev/payload-mcp-publish/commit/ef6296f2dae23d509ff93b0e45b693ee362e860d))
+
 ## [0.6.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.5.1...v0.6.0) (2026-11-29)
 
 
