@@ -1,4 +1,4 @@
-import type { CollectionSlug, Payload, PayloadRequest } from 'payload'
+import type { CollectionSlug, GlobalSlug, Payload, PayloadRequest } from 'payload'
 import { EVER_PUBLISHED, readMainRow } from './everPublished.js'
 import { hasTakedown, normalizeTakedown, TAKEDOWN, type TakedownStamp } from './takedown.js'
 
@@ -46,6 +46,23 @@ export const standingOf = async (
     ...(req ? { req } : {}),
   })
   return judge(docs.map(toVersion))
+}
+
+/**
+ * A global the owner took down: its main row is not published but a published version is in its history (a global has
+ * no flag, so the history is the only record; the lane refuses a global with a capped history). Call it only for a
+ * global whose main row is not published.
+ */
+export const globalRetired = async (payload: Payload, slug: string): Promise<boolean> => {
+  const history = await payload.findGlobalVersions({
+    depth: 0,
+    limit: 1,
+    overrideAccess: true,
+    pagination: false,
+    slug: slug as GlobalSlug,
+    where: { 'version._status': { equals: 'published' } },
+  })
+  return history.docs.length > 0
 }
 
 /**

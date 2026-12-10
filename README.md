@@ -137,8 +137,39 @@ mcpPublishLane({
 ```
 
 `check` returns a string to refuse, `{ data }` to merge fields into the publish, or nothing. Its `parameters` become tool
-arguments (they may not be named `collection`, `id`, `digest` or `dryRun`). The data is printed in full in the dry run, may
-only fill fields the draft leaves empty, and can never set `_status` or a system field.
+arguments (they may not be named `collection`, `global`, `id`, `digest`, `dryRun` or `publishAt`). The data is printed in full in the dry run, may
+only fill fields the draft leaves empty, and can never set `_status` or a system field. For a global, `ctx.isGlobal` is true and
+`ctx.collection` holds its slug.
+
+### Globals
+
+`mcpPublishLane({ collections, globals: ['site-hub'] })` lets `publishDraft` take `{ global: 'site-hub', dryRun: true }` in place of
+`collection` and `id`. Each global needs drafts, `lane.publishPinGlobal` in `hooks.beforeChange` and an unlimited history
+(`versions: { drafts: true, max: 0 }`). A global has no `mcpEverPublished` flag, so the owner-unpublished guard reads the version
+history: a global whose main row is not published but which has a published version is refused ("republish it in the admin").
+Payload can rewrite that version row on an admin Unpublish, so for a global the guard is best effort; the owner's approval of the
+call is the gate.
+
+### Scheduling
+
+Add `lane.scheduleTool` to `mcp.tools` and `scheduleDraft` publishes a reviewed draft later, through Payload's own
+`schedulePublish` job (`versions.drafts.schedulePublish: true` on the target; the jobs runner must be on, e.g. `jobs.autoRun`).
+Same two steps and the same checks as `publishDraft`; the digest also binds `publishAt`, so the owner approves "this draft, at
+this time". `scheduleDraft { collection, id, publishAt, dryRun: true }`, then again with `digest`. A gate's `data` (the owner's
+stated basis) is saved to the draft before the job is queued, so a site that checks the draft when a job is queued sees it.
+
+The job publishes the latest draft when it fires, so a change after the owner approved would go live unreviewed. Put
+`lane.scheduleLock` (or `lane.scheduleLockGlobal('slug')`) in `hooks.beforeChange` of every schedulable target: an MCP write to a
+document with a pending job is refused until the owner cancels the schedule in the admin. A second schedule for the same target is
+refused. `publishAt` needs an offset (`2026-12-11T09:00:00-08:00`), the key's user must pass the collection's own `update` access
+(the job publishes on their behalf), and a global with no saved draft cannot be scheduled. If the owner takes the page down
+after the agent scheduled it, the job's write is refused (409) instead of putting it back up; a schedule the owner made in the
+admin may relaunch a page the owner took down. Payload's own schedule job runs the update under the scheduling user's access and flushes caches in the update's own
+request scope; a site with a TOTP gate or a Next cache should check both (the job has no session).
+
+The owner's approval of a schedule is as much an approval as a publish: add `mcp__<server>__scheduleDraft` to the same `ask` rule
+that covers `publishDraft` (the session grant below covers `publishDraft` only). A target without `lane.scheduleLock` /
+`lane.scheduleLockGlobal` in its `beforeChange` hooks is refused by `scheduleDraft`, since it could not keep its promise of a lock.
 
 ### Hide retired documents from MCP reads
 
