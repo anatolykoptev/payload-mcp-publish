@@ -8,14 +8,14 @@ export const SCHEDULE_TASK = 'schedulePublish'
 export type ScheduleTarget = { global: string } | { id: number | string; slug: string }
 
 /**
- * The job rows that would still publish this target: not done, not running, not failed. `input.doc.value` is
+ * The job rows that would still publish this target: not done and not failed. A job that is claimed or running still counts: it reads the latest draft when it
+ * runs, so the lock must hold until it completes. `input.doc.value` is
  * a string in the row whatever the id type, so the id is compared as one.
  */
 export const pendingScheduleWhere = (target: ScheduleTarget) => ({
   and: [
     { taskSlug: { equals: SCHEDULE_TASK } },
     { completedAt: { exists: false } },
-    { processing: { equals: false } },
     { hasError: { not_equals: true } },
     ...('global' in target
       ? [{ 'input.global': { equals: target.global } }]

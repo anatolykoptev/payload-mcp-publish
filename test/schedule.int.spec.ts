@@ -271,6 +271,21 @@ describe('globals and scheduling over MCP', () => {
       expect(failed(ok), textOf(ok)).toBe(false)
     })
 
+    it('the lock holds while the job is claimed or running, not only before', async () => {
+      const id = await pendingPost()
+      const at = inHours(24)
+      const dry = await schedule({ collection: 'posts', dryRun: true, id, publishAt: at })
+      await schedule({ collection: 'posts', digest: digestOf(dry), id, publishAt: at })
+      await payload.update({
+        collection: 'payload-jobs',
+        data: { processing: true },
+        where: { taskSlug: { equals: 'schedulePublish' } },
+      })
+      const blocked = await call(secrets.all, 'updatePosts', { id, title: 'Slipped in mid-run' })
+      expect(textOf(blocked)).toMatch(/publish is scheduled/)
+      await clearJobs()
+    })
+
     it('a second schedule is refused while one is pending', async () => {
       const id = await pendingPost()
       const at = inHours(24)
