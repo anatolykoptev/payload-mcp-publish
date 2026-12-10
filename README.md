@@ -167,6 +167,10 @@ after the agent scheduled it, the job's write is refused (409) instead of puttin
 admin may relaunch a page the owner took down. Payload's own schedule job runs the update under the scheduling user's access and flushes caches in the update's own
 request scope; a site with a TOTP gate or a Next cache should check both (the job has no session).
 
+The owner's approval of a schedule is as much an approval as a publish: add `mcp__<server>__scheduleDraft` to the same `ask` rule
+that covers `publishDraft` (the session grant below covers `publishDraft` only). A target without `lane.scheduleLock` /
+`lane.scheduleLockGlobal` in its `beforeChange` hooks is refused by `scheduleDraft`, since it could not keep its promise of a lock.
+
 ### Hide retired documents from MCP reads
 
 ```ts

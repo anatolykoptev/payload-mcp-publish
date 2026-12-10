@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { camel } from './camel.js'
 import { contentDigest, diffSummary, isEmptyValue, mismatches } from './diff.js'
 import { globalRetired, standingOf, takedownOf } from './ownerUnpublished.js'
-import { findPendingSchedule, SCHEDULE_TASK, type ScheduleTarget } from './schedule.js'
+import { findPendingSchedule, hasScheduleLock, SCHEDULE_TASK, type ScheduleTarget } from './schedule.js'
 import { globalWiringProblem, wiringProblem } from './wiring.js'
 
 type Doc = Record<string, unknown>
@@ -282,12 +282,28 @@ export const makeScheduleDraft = (o: PublishToolOptions) => async (args: Record<
       `${p.name} cannot be scheduled: its \`versions.drafts.schedulePublish\` is off. Publish it now or schedule it in the admin.`,
     )
   }
+  // The promise "locked against MCP edits" is only true when the target carries the lock.
+  const hooks = (config?.hooks as { beforeChange?: readonly unknown[] } | undefined)?.beforeChange
+  if (!hasScheduleLock(hooks, 'global' in p.target ? p.slug : undefined)) {
+    return refuse(
+      `${p.name} cannot be scheduled: its beforeChange hooks do not include \`${'global' in p.target ? `lane.scheduleLockGlobal('${p.slug}')` : 'lane.scheduleLock'}\`, so an agent could change the draft after the owner approved it.`,
+    )
+  }
   // The job publishes later on this user's behalf: refuse now if the collection's own update access says no, rather
-  // than lock the draft for a job that fails at fire time.
+  // than lock the draft for a job that fails at fire time. A returned `where` is applied to this document.
   const updateAccess = (config?.access as { update?: (args: unknown) => unknown } | undefined)?.update
   if (updateAccess) {
     const allowed = await updateAccess({ ...('id' in p.target ? { id: p.target.id } : {}), req })
-    if (allowed === false) return refuse(`This key's user may not update ${p.name}, so it cannot schedule its publish.`)
+    let denied = allowed === false
+    if (allowed && typeof allowed === 'object' && 'id' in p.target) {
+      const { totalDocs } = await payload.count({
+        collection: p.slug as CollectionSlug,
+        overrideAccess: true,
+        where: { and: [{ id: { equals: p.target.id } }, allowed as never] },
+      })
+      denied = totalDocs === 0
+    }
+    if (denied) return refuse(`This key's user may not update ${p.name}, so it cannot schedule its publish.`)
   }
   const pending = await findPendingSchedule(payload, p.target, req)
   if (pending) {

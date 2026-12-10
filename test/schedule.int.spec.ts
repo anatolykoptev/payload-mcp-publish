@@ -117,6 +117,8 @@ describe('globals and scheduling over MCP', () => {
     await key(secrets.all, 'all', {
       capped: { find: true, update: true },
       denied: { create: true, find: true, update: true },
+      scoped: { create: true, find: true, update: true },
+      unlocked: { create: true, find: true, update: true },
       fixed: { create: true, find: true, update: true },
       fresh: { find: true, update: true },
       hub: { find: true, update: true },
@@ -310,6 +312,31 @@ describe('globals and scheduling over MCP', () => {
       })
       await payload.update({ collection: 'denied', data: { title: 'Newer' }, draft: true, id: live.id, overrideAccess: true })
       const dry = await schedule({ collection: 'denied', dryRun: true, id: live.id, publishAt: inHours(24) })
+      expect(failed(dry)).toBe(true)
+      expect(textOf(dry)).toMatch(/may not update/)
+    })
+
+    it('refuses a target that lacks the schedule lock: it could not keep its promise', async () => {
+      const live = await payload.create({
+        collection: 'unlocked',
+        data: { _status: 'published', slug: uniq('u'), title: 'Live' } as never,
+        draft: false,
+      })
+      await payload.update({ collection: 'unlocked', data: { title: 'Newer' }, draft: true, id: live.id })
+      const dry = await schedule({ collection: 'unlocked', dryRun: true, id: live.id, publishAt: inHours(24) })
+      expect(failed(dry)).toBe(true)
+      expect(textOf(dry)).toMatch(/scheduleLock/)
+    })
+
+    it('applies a row-scoped update policy to the target, not only a plain false', async () => {
+      const live = await payload.create({
+        collection: 'scoped',
+        data: { _status: 'published', slug: uniq('s'), title: 'Live' } as never,
+        draft: false,
+        overrideAccess: true,
+      })
+      await payload.update({ collection: 'scoped', data: { title: 'Newer' }, draft: true, id: live.id, overrideAccess: true })
+      const dry = await schedule({ collection: 'scoped', dryRun: true, id: live.id, publishAt: inHours(24) })
       expect(failed(dry)).toBe(true)
       expect(textOf(dry)).toMatch(/may not update/)
     })

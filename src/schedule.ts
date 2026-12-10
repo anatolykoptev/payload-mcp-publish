@@ -90,25 +90,36 @@ const assertUnlocked = async (req: PayloadRequest, target: ScheduleTarget): Prom
   if (pending) throw new APIError(lockedMessage(pending), 409, undefined, true)
 }
 
+const LOCK_MARK = Symbol.for('payload-mcp-publish.scheduleLock')
+
+/** Is the lock for this target in its `beforeChange` hooks? A schedule without it would promise a lock that is not there. */
+export const hasScheduleLock = (hooks: readonly unknown[] | undefined, global?: string): boolean =>
+  (hooks ?? []).some((h) => (h as Record<symbol, unknown> | undefined)?.[LOCK_MARK] === (global ?? true))
+
 /**
  * `beforeChange` for every collection that can be scheduled: an MCP write to a document with a publish queued is
  * refused. Without it an agent could change the draft after the owner approved the schedule, and the job would
  * publish the new text unreviewed. The admin, scripts and the Local API are not affected.
  */
-export const scheduleLock: CollectionBeforeChangeHook = async ({ collection, data, operation, originalDoc, req }) => {
-  if (operation === 'update' && originalDoc?.id !== undefined && originalDoc?.id !== null) {
-    const target = { id: originalDoc.id as number | string, slug: collection.slug }
-    await assertUnlocked(req, target)
-    await assertNotRetired(req, target, data, originalDoc)
-  }
-  return data
-}
+export const scheduleLock: CollectionBeforeChangeHook = Object.assign(
+  async ({ collection, data, operation, originalDoc, req }: Parameters<CollectionBeforeChangeHook>[0]) => {
+    if (operation === 'update' && originalDoc?.id !== undefined && originalDoc?.id !== null) {
+      const target = { id: originalDoc.id as number | string, slug: collection.slug }
+      await assertUnlocked(req, target)
+      await assertNotRetired(req, target, data, originalDoc)
+    }
+    return data
+  },
+  { [LOCK_MARK]: true },
+)
 
 /** The same lock for a global. */
-export const scheduleLockGlobal =
-  (slug: string): GlobalBeforeChangeHook =>
-  async ({ data, originalDoc, req }) => {
-    await assertUnlocked(req, { global: slug })
-    await assertNotRetired(req, { global: slug }, data, originalDoc)
-    return data
-  }
+export const scheduleLockGlobal = (slug: string): GlobalBeforeChangeHook =>
+  Object.assign(
+    async ({ data, originalDoc, req }: Parameters<GlobalBeforeChangeHook>[0]) => {
+      await assertUnlocked(req, { global: slug })
+      await assertNotRetired(req, { global: slug }, data, originalDoc)
+      return data
+    },
+    { [LOCK_MARK]: slug },
+  )

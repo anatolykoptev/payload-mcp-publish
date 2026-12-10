@@ -12,7 +12,7 @@ mkdirSync(dir, { recursive: true })
 
 /** A lane with one collection and one global, both schedulable, plus a collection that is not. */
 export const lane = mcpPublishLane({
-  collections: ['posts', 'fixed', 'denied'],
+  collections: ['posts', 'fixed', 'denied', 'unlocked', 'scoped'],
   globals: ['hub', 'capped', 'fresh'],
   urlFor: (slug, doc) => `https://example.test/${slug}/${String(doc.slug ?? '')}`,
 })
@@ -61,6 +61,34 @@ const denied: CollectionConfig = {
   ],
 }
 
+// Schedulable and wired for publish, but without the schedule lock: a schedule would promise a lock that is not there.
+const unlocked: CollectionConfig = {
+  slug: 'unlocked',
+  access: { read: readLatest },
+  hooks: { beforeChange: [lane.publishPin, lane.recordEverPublished], beforeOperation: [draftOnly] },
+  versions: { drafts: { schedulePublish: true }, maxPerDoc: 0 },
+  fields: [
+    lane.everPublishedField(),
+    lane.takedownField(),
+    { name: 'title', type: 'text', required: true },
+    { name: 'slug', type: 'text' },
+  ],
+}
+
+// Update access is a row-scoped predicate that matches nothing: it is a `where`, not `false`.
+const scoped: CollectionConfig = {
+  slug: 'scoped',
+  access: { read: readLatest, update: () => ({ title: { equals: '__never__' } }) },
+  hooks: { beforeChange: [lane.publishPin, lane.scheduleLock, lane.recordEverPublished], beforeOperation: [draftOnly] },
+  versions: { drafts: { schedulePublish: true }, maxPerDoc: 0 },
+  fields: [
+    lane.everPublishedField(),
+    lane.takedownField(),
+    { name: 'title', type: 'text', required: true },
+    { name: 'slug', type: 'text' },
+  ],
+}
+
 const hub: GlobalConfig = {
   slug: 'hub',
   access: { read: readLatest },
@@ -94,7 +122,7 @@ export default (name: string) =>
   buildConfig({
     secret: 'test-secret',
     serverURL: 'http://localhost:3000',
-    collections: [{ slug: 'users', auth: true, fields: [] }, posts, fixed, denied],
+    collections: [{ slug: 'users', auth: true, fields: [] }, posts, fixed, denied, unlocked, scoped],
     globals: [hub, capped, fresh],
     db: sqliteAdapter({ client: { url: `file:${path.join(dir, `${name}.db`)}` } }),
     editor: lexicalEditor(),
@@ -105,6 +133,8 @@ export default (name: string) =>
           posts: { enabled: { create: true, find: true, update: true } },
           fixed: { enabled: { create: true, find: true, update: true } },
           denied: { enabled: { create: true, find: true, update: true } },
+          unlocked: { enabled: { create: true, find: true, update: true } },
+          scoped: { enabled: { create: true, find: true, update: true } },
         },
         globals: {
           hub: { enabled: { find: true, update: true } },
