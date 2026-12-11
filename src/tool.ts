@@ -124,6 +124,8 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
   if (!latest) return refuse(`${slug} #${String(id)} not found.`)
   // An unsaved global reads back as an empty document, not as NotFound: there is no draft to review.
   if (isGlobal && latest.updatedAt === undefined) return refuse(`global ${slug} has no saved draft yet.`)
+  // The one pin every write of this call carries: the `updatedAt` of the draft that was read and digested.
+  const pinned = { publishPin: Date.parse(String(latest.updatedAt)) }
   const name = isGlobal ? `global ${slug}` : `${slug}/${String(latest.slug ?? id)}`
 
   if (latest._status === 'published') return refuse(`${name} has no pending draft: the live version is the latest.`)
@@ -179,7 +181,7 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
       // and the pin re-checks inside the update that the draft it builds on is the one digested.
       (isGlobal
         ? await payload.updateGlobal({
-            context: { publishPin: Date.parse(String(latest.updatedAt)) },
+            context: pinned,
             data: data as never,
             draft: false,
             slug: slug as GlobalSlug,
@@ -187,7 +189,7 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
           })
         : await payload.update({
             collection: slug as CollectionSlug,
-            context: { publishPin: Date.parse(String(latest.updatedAt)) },
+            context: pinned,
             data: data as never,
             draft: false,
             id: id as number | string,
@@ -196,7 +198,7 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
     saveDraft: async (data) => {
       // Pinned like `publishNow`: the save is refused (409) when the draft it would build on is not the one that was read,
       // so an autosave landing in between is never merged in and bound as approved.
-      const context = { publishPin: Date.parse(String(latest.updatedAt)) }
+      const context = pinned
       const saved = (isGlobal
         ? await payload.updateGlobal({ context, data: data as never, draft: true, slug: slug as GlobalSlug, ...as })
         : await payload.update({
