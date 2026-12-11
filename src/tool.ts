@@ -68,8 +68,8 @@ type Prepared = {
   gateData: Doc
   /** The digest of what the owner is shown; `bind` adds what only this call carries (the schedule time). */
   digestOf: (bind?: Doc) => string
-  /** Writes `data` as the latest draft of the target, as the key's user (the gate's additions, before a schedule). */
-  saveDraft: (data: Doc) => Promise<void>
+  /** Writes `data` as the latest draft of the target, as the key's user (the gate's additions, before a schedule). Returns the saved draft's `updatedAt` (ms). */
+  saveDraft: (data: Doc) => Promise<number>
   /** Publishes the latest draft now, pinned to the draft that was reviewed. */
   publishNow: (data: Doc) => Promise<Doc>
 }
@@ -124,6 +124,8 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
   if (!latest) return refuse(`${slug} #${String(id)} not found.`)
   // An unsaved global reads back as an empty document, not as NotFound: there is no draft to review.
   if (isGlobal && latest.updatedAt === undefined) return refuse(`global ${slug} has no saved draft yet.`)
+  // The one pin every write of this call carries: the `updatedAt` of the draft that was read and digested.
+  const pinned = { publishPin: Date.parse(String(latest.updatedAt)) }
   const name = isGlobal ? `global ${slug}` : `${slug}/${String(latest.slug ?? id)}`
 
   if (latest._status === 'published') return refuse(`${name} has no pending draft: the live version is the latest.`)
@@ -179,7 +181,7 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
       // and the pin re-checks inside the update that the draft it builds on is the one digested.
       (isGlobal
         ? await payload.updateGlobal({
-            context: { publishPin: Date.parse(String(latest.updatedAt)) },
+            context: pinned,
             data: data as never,
             draft: false,
             slug: slug as GlobalSlug,
@@ -187,15 +189,27 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
           })
         : await payload.update({
             collection: slug as CollectionSlug,
-            context: { publishPin: Date.parse(String(latest.updatedAt)) },
+            context: pinned,
             data: data as never,
             draft: false,
             id: id as number | string,
             ...as,
           })) as unknown as Doc,
     saveDraft: async (data) => {
-      if (isGlobal) await payload.updateGlobal({ data: data as never, draft: true, slug: slug as GlobalSlug, ...as })
-      else await payload.update({ collection: slug as CollectionSlug, data: data as never, draft: true, id: id as number | string, ...as })
+      // Pinned like `publishNow`: the save is refused (409) when the draft it would build on is not the one that was read,
+      // so an autosave landing in between is never merged in and bound as approved.
+      const context = pinned
+      const saved = (isGlobal
+        ? await payload.updateGlobal({ context, data: data as never, draft: true, slug: slug as GlobalSlug, ...as })
+        : await payload.update({
+            collection: slug as CollectionSlug,
+            context,
+            data: data as never,
+            draft: true,
+            id: id as number | string,
+            ...as,
+          })) as unknown as Doc
+      return Date.parse(String(saved.updatedAt))
     },
     slug,
     target,
@@ -334,10 +348,13 @@ export const makeScheduleDraft = (o: PublishToolOptions) => async (args: Record<
   if (!userCollection) return refuse("The key's user has no auth collection, so the job cannot name who scheduled it.")
   // What the gate adds (the owner-stated basis) is saved to the draft first: the job publishes the draft as it stands, and the
   // site's queue-time check reads the basis from it.
-  if (Object.keys(p.gateData).length) await p.saveDraft(p.gateData)
+  // The pin names the version the owner approved: the one the digest hashed, or, when the gate's additions were saved on top
+  // of it, that saved draft (the digest covers them), since saving gives the draft a new `updatedAt`.
+  const pin = Object.keys(p.gateData).length ? await p.saveDraft(p.gateData) : Date.parse(String(p.latest.updatedAt))
   await payload.jobs.queue({
     input: {
       ...('global' in p.target ? { global: p.slug } : { doc: { relationTo: p.slug, value: String(p.target.id) } }),
+      pin, // a site's schedule guard refuses the job when this is not the latest version's `updatedAt`; it strips it before storing
       mcp: true, // lets the job's own write refuse to put back a page the owner takes down meanwhile (`assertNotRetired`)
       type: 'publish',
       user: { relationTo: userCollection, value: user.id },

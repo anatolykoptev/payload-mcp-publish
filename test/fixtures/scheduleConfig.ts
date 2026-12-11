@@ -4,6 +4,7 @@ import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { mcpPlugin } from '@payloadcms/plugin-mcp'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { buildConfig, type CollectionConfig, type GlobalConfig } from 'payload'
+import { z } from 'zod'
 import { mcpPublishLane } from '../../src/index.js'
 import { draftOnly } from './draftOnly.js'
 
@@ -15,6 +16,26 @@ export const lane = mcpPublishLane({
   collections: ['posts', 'fixed', 'denied', 'unlocked', 'scoped'],
   globals: ['hub', 'capped', 'fresh'],
   urlFor: (slug, doc) => `https://example.test/${slug}/${String(doc.slug ?? '')}`,
+  // A site gate that fills an empty field on the draft (the owner-stated basis), so a schedule saves the draft before it queues.
+  gate: {
+    parameters: { answer: z.string().optional(), blurb: z.string().optional(), touch: z.boolean().optional() },
+    check: async ({
+      args,
+      collection,
+      draft,
+      req,
+    }: {
+      args: Record<string, unknown>
+      collection: string
+      draft: Record<string, unknown>
+      req: any
+    }) => {
+      // Test lever: a draft saved on the target after the tool read it (an admin autosave).
+      if (args.touch) await req.payload.update({ collection, data: { title: 'Moved after the read' }, draft: true, id: draft.id })
+      if (typeof args.answer === 'string') return { data: { answer: args.answer } }
+      return typeof args.blurb === 'string' ? { data: { blurb: args.blurb } } : undefined
+    },
+  },
 })
 
 const readLatest = ({ req: { user } }: { req: { user?: unknown } }) => (user ? true : { _status: { equals: 'published' } })

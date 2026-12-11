@@ -158,6 +158,14 @@ Same two steps and the same checks as `publishDraft`; the digest also binds `pub
 this time". `scheduleDraft { collection, id, publishAt, dryRun: true }`, then again with `digest`. A gate's `data` (the owner's
 stated basis) is saved to the draft before the job is queued, so a site that checks the draft when a job is queued sees it.
 
+The queued job's input carries `pin`: the `updatedAt` of the draft the owner approved, in milliseconds since the epoch (the same
+value `publishDraft` pins its write to; when a gate saved its data first, that saved draft's). Keep it with the job: a site's
+schedule guard can compare it with the target's current draft (`findByID({ draft: true })`, or `findGlobal({ draft: true })` for a
+global) and refuse a job whose draft moved after the approval, and at fire time the site compares it again and passes it as
+`context.publishPin` on the fire-time update, so a draft that moved after the approval is refused. A site that drops `pin` from
+the stored job loses this check, and an edit made after queueing would go live through the stock job. The gate's save is pinned the same way: if the draft
+moved after `scheduleDraft` read it, the call is refused (409) and no job is queued.
+
 The job publishes the latest draft when it fires, so a change after the owner approved would go live unreviewed. Put
 `lane.scheduleLock` (or `lane.scheduleLockGlobal('slug')`) in `hooks.beforeChange` of every schedulable target: an MCP write to a
 document with a pending job is refused until the owner cancels the schedule in the admin. A second schedule for the same target is
