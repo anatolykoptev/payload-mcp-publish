@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.7.0...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* **schedule:** pin the approved draft version in the queued job ([#38](https://github.com/anatolykoptev/payload-mcp-publish/issues/38)) ([6500001](https://github.com/anatolykoptev/payload-mcp-publish/commit/6500001e97ad1897e7e90ac8d9060a5352c95504))
+
 ## [0.7.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
