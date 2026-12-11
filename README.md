@@ -162,6 +162,9 @@ The queued job's input carries `pin`: the `updatedAt` of the draft the owner app
 value `publishDraft` pins its write to; when a gate saved its data first, that saved draft's). A site's schedule guard can compare
 it with the target's latest version and refuse a job whose draft moved after the approval, then strip it before the job is
 stored.
+At fire time a site compares `pin` with `findByID({ draft: true }).updatedAt` and passes it as `context.publishPin` on the
+fire-time update, so a draft that moved after the approval is refused. The gate's save is pinned the same way: if the draft
+moved after `scheduleDraft` read it, the call is refused (409) and no job is queued.
 
 The job publishes the latest draft when it fires, so a change after the owner approved would go live unreviewed. Put
 `lane.scheduleLock` (or `lane.scheduleLockGlobal('slug')`) in `hooks.beforeChange` of every schedulable target: an MCP write to a

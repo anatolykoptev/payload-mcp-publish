@@ -289,6 +289,40 @@ describe('globals and scheduling over MCP', () => {
       await clearJobs()
     })
 
+    it('a gated schedule is refused, and queues nothing, when the draft moved after the tool read it', async () => {
+      const live = await payload.create({
+        collection: 'posts',
+        data: { _status: 'published', slug: uniq('post'), title: 'Live title' } as never,
+        draft: false,
+      })
+      await payload.update({ collection: 'posts', data: { title: 'Reviewed title' }, draft: true, id: live.id })
+      const at = inHours(24)
+      const args = { blurb: 'Stated basis.', collection: 'posts', id: live.id, publishAt: at }
+      const dry = await schedule({ ...args, dryRun: true })
+      expect(failed(dry), textOf(dry)).toBe(false)
+      // `touch` saves a draft after the tool read the target, as an admin autosave would.
+      const body = await schedule({ ...args, digest: digestOf(dry), touch: true })
+      expect(failed(body), textOf(body)).toBe(true)
+      expect(textOf(body)).toMatch(/changed while it was being published/)
+      expect(await jobs()).toHaveLength(0)
+    })
+
+    it('a gate that saves its data first, on a global: the pin is the saved global', async () => {
+      await payload.updateGlobal({ data: { _status: 'published', answer: null, title: 'Live hub' } as never, draft: false, slug: 'hub' })
+      await payload.updateGlobal({ data: { title: 'Reviewed hub' }, draft: true, slug: 'hub' })
+      const at = inHours(24)
+      const dry = await schedule({ answer: 'Stated answer.', dryRun: true, global: 'hub', publishAt: at })
+      expect(failed(dry), textOf(dry)).toBe(false)
+      const done = await schedule({ answer: 'Stated answer.', digest: digestOf(dry), global: 'hub', publishAt: at })
+      expect(failed(done), textOf(done)).toBe(false)
+      const saved = await payload.findGlobal({ depth: 0, draft: true, slug: 'hub' })
+      expect(saved.answer).toBe('Stated answer.')
+      const rows = await jobs()
+      expect(rows).toHaveLength(1)
+      expect((rows[0] as unknown as { input: Record<string, unknown> }).input.pin).toBe(Date.parse(String(saved.updatedAt)))
+      await clearJobs()
+    })
+
     it('an MCP write is refused while a publish is pending; the owner (Local API) and a later MCP write are not', async () => {
       const id = await pendingPost()
       const at = inHours(24)

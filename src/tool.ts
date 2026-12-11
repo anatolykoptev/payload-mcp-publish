@@ -194,10 +194,14 @@ const prepare = async (o: PublishToolOptions, args: Record<string, unknown>, req
             ...as,
           })) as unknown as Doc,
     saveDraft: async (data) => {
+      // Pinned like `publishNow`: the save is refused (409) when the draft it would build on is not the one that was read,
+      // so an autosave landing in between is never merged in and bound as approved.
+      const context = { publishPin: Date.parse(String(latest.updatedAt)) }
       const saved = (isGlobal
-        ? await payload.updateGlobal({ data: data as never, draft: true, slug: slug as GlobalSlug, ...as })
+        ? await payload.updateGlobal({ context, data: data as never, draft: true, slug: slug as GlobalSlug, ...as })
         : await payload.update({
             collection: slug as CollectionSlug,
+            context,
             data: data as never,
             draft: true,
             id: id as number | string,
