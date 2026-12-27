@@ -114,8 +114,9 @@ export const isEmptyValue = (v: unknown): boolean => {
 
 type Leaf = { raw: string; shown: string }
 
-const empty = (v: unknown) =>
-  v === null || v === undefined || (Array.isArray(v) && v.length === 0) || (isRecord(v) && !Object.keys(v).length)
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0
+
+const empty = (v: unknown) => v === null || v === undefined || isEmptyList(v) || (isRecord(v) && !Object.keys(v).length)
 
 const leaves = (value: unknown, path: string, out: Map<string, Leaf>): void => {
   if (empty(value)) return
@@ -138,8 +139,25 @@ const flatten = (doc: Doc | undefined): Map<string, Leaf> => {
 }
 
 /**
- * One line per leaf that differs between the live version and the latest draft, both values in full.
- * Without a live version every leaf of the draft is listed. `skip` names top-level keys left out.
+ * A list that became empty, or an empty list that was unset. It has no leaf, but a site may read «no rows» and «never set»
+ * as two answers (`null` = every offer, `[]` = none). Only places both versions hold are compared: the empty lists of a new
+ * row are not a change of their own.
+ */
+const listChanges = (before: unknown, after: unknown, path: string, lines: string[]): void => {
+  if (isEmptyList(after) && !isEmptyList(before)) lines.push(`  ${path}: ${empty(before) ? '(absent)' : '(rows)'} -> []`)
+  else if (isEmptyList(before) && (after === null || after === undefined)) lines.push(`  ${path}: [] -> (absent)`)
+  else if (Array.isArray(before) && Array.isArray(after)) {
+    for (const [i, row] of after.slice(0, before.length).entries()) listChanges(before[i], row, `${path}[${i}]`, lines)
+  } else if (isRecord(before) && isRecord(after) && !isLexical(before) && !isLexical(after)) {
+    for (const k of new Set([...Object.keys(before), ...Object.keys(after)]))
+      listChanges(before[k], after[k], path ? `${path}.${k}` : k, lines)
+  }
+}
+
+/**
+ * One line per leaf that differs between the live version and the latest draft, both values in full, and one per list that
+ * differs only in being empty or unset. Without a live version every leaf of the draft is listed. `skip` names top-level
+ * keys left out.
  */
 export function diffSummary(live: Doc | undefined, latest: Doc, skip: ReadonlySet<string> = new Set()): string[] {
   const before = flatten(live)
@@ -159,6 +177,10 @@ export function diffSummary(live: Doc | undefined, latest: Doc, skip: ReadonlySe
     }
   }
   for (const [path, b] of before) if (!after.has(path) && !skip.has(top(path))) lines.push(`  ${path}: ${b.shown} -> (removed)`)
+  if (live) {
+    const kept = (doc: Doc): Doc => Object.fromEntries(Object.entries(content(doc)).filter(([k]) => !skip.has(k)))
+    listChanges(kept(live), kept(latest), '', lines)
+  }
   return lines.length ? lines : ['  (no field differs)']
 }
 

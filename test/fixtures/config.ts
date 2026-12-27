@@ -86,8 +86,16 @@ const posts: CollectionConfig = {
       fields: [
         { name: 'heading', type: 'text' },
         { name: 'text', type: 'textarea' },
+        { name: 'picked', type: 'json' },
       ],
     },
+    // One of every field that holds a list: Payload reads an unset one back the same from the live row and from a draft.
+    { name: 'tags', type: 'text', hasMany: true },
+    { name: 'sizes', type: 'number', hasMany: true },
+    { name: 'kinds', type: 'select', hasMany: true, options: ['a', 'b'] },
+    { name: 'authors', type: 'relationship', relationTo: 'users', hasMany: true },
+    { name: 'steps', type: 'array', fields: [{ name: 'label', type: 'text' }] },
+    { name: 'layout', type: 'blocks', blocks: [{ slug: 'quote', fields: [{ name: 'text', type: 'text' }] }] },
   ],
 }
 
