@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.8.0...v0.8.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **diff:** show a list that became empty or was unset in the dry run ([#41](https://github.com/anatolykoptev/payload-mcp-publish/issues/41)) ([7d83fbb](https://github.com/anatolykoptev/payload-mcp-publish/commit/7d83fbbbb58f215c8d8103e26ee6decd0c223886))
+
 ## [0.8.0](https://github.com/anatolykoptev/payload-mcp-publish/compare/v0.7.0...v0.8.0) (2026-12-11)
 
 
