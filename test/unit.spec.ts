@@ -164,6 +164,31 @@ describe('rich text rendering', () => {
   })
 })
 
+describe('empty and unset lists', () => {
+  const doc = (offers: unknown, more: object = {}) => ({ members: [{ guideOffers: offers, place: 7, ...more }] })
+
+  it('shows an unset list that became empty, the other way round, and a list that lost its rows', () => {
+    expect(diffSummary(doc(null), doc([]))).toEqual(['  members[0].guideOffers: (absent) -> []'])
+    expect(diffSummary({ members: [{ place: 7 }] }, doc([]))).toEqual(['  members[0].guideOffers: (absent) -> []'])
+    expect(diffSummary(doc([]), doc(null))).toEqual(['  members[0].guideOffers: [] -> (absent)'])
+    const rows = doc([{ id: 'a' }])
+    expect(diffSummary(rows, doc([]))).toEqual([
+      '  members[0].guideOffers[0].id: "a" -> (removed)',
+      '  members[0].guideOffers: (rows) -> []',
+    ])
+    expect(diffSummary(rows, doc(null))).toEqual(['  members[0].guideOffers[0].id: "a" -> (removed)'])
+  })
+
+  it('stays silent where nothing changed, in a new row, in a skipped field and without a live version', () => {
+    expect(diffSummary(doc([]), doc([]))).toEqual(['  (no field differs)'])
+    expect(diffSummary(doc(null), { members: [{ place: 7 }] })).toEqual(['  (no field differs)'])
+    const added = { members: [...doc(null).members, { guideOffers: [], place: 8 }] }
+    expect(diffSummary(doc(null), added)).toEqual(['  members[1].place: (absent) -> 8'])
+    expect(diffSummary(doc(null), doc([]), new Set(['members']))).toEqual(['  (no field differs)'])
+    expect(diffSummary(undefined, doc([]))).toEqual(['  members[0].place: 7'])
+  })
+})
+
 describe('server-owned keys', () => {
   it('leaves the ever-published flag out of the diff and the digest', () => {
     const live = { mcpEverPublished: false, title: 'Same' }
