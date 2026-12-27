@@ -114,8 +114,9 @@ export const isEmptyValue = (v: unknown): boolean => {
 
 type Leaf = { raw: string; shown: string }
 
-const empty = (v: unknown) =>
-  v === null || v === undefined || (Array.isArray(v) && v.length === 0) || (isRecord(v) && !Object.keys(v).length)
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0
+
+const empty = (v: unknown) => v === null || v === undefined || isEmptyList(v) || (isRecord(v) && !Object.keys(v).length)
 
 const leaves = (value: unknown, path: string, out: Map<string, Leaf>): void => {
   if (empty(value)) return
@@ -136,8 +137,6 @@ const flatten = (doc: Doc | undefined): Map<string, Leaf> => {
   if (doc) for (const [k, v] of Object.entries(content(doc))) leaves(v, k, out)
   return out
 }
-
-const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0
 
 /**
  * A list that became empty, or an empty list that was unset. It has no leaf, but a site may read «no rows» and «never set»

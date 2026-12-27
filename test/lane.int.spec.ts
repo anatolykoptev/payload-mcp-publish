@@ -212,6 +212,22 @@ describe('the publish lane over MCP', () => {
       expect((await status('posts', id, false)).title).toBe('Live title')
     })
 
+    it('shows a JSON list that became empty, and no line for the empty lists of ordinary fields', async () => {
+      const live = await livePost({ sections: [{ heading: 'One' }] })
+      const read = (await status('posts', live.id, true)) as { sections: { id: string }[] }
+      const lists = { authors: [], kinds: [], layout: [], sizes: [], steps: [], tags: [] }
+      await payload.update({
+        collection: 'posts',
+        data: { ...lists, blurb: 'New blurb', sections: [{ heading: 'One', id: read.sections[0]?.id, picked: [] }] } as never,
+        draft: true,
+        id: live.id,
+      })
+      const lines = textOf((await dryRun('posts', live.id)).body)
+        .split('\n')
+        .filter((line) => line.startsWith('  '))
+      expect(lines).toEqual(['  blurb: (absent) -> "New blurb"', '  sections[0].picked: (absent) -> []'])
+    })
+
     it('publishes exactly the draft the owner saw, field for field, and returns the live URL', async () => {
       const { id } = await pendingPost()
       const { digest } = await dryRun('posts', id)
